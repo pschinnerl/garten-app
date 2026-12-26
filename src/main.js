@@ -383,7 +383,7 @@ async function importDatei(e) {
   const msg = msgObj;
   try {
     const roh = JSON.parse(await f.text());
-    const bekannt = ['pflanzen', 'pflege', 'bilder', 'rasen', 'wiki', 'umbenennen', 'horstmann', 'verschieben'].some(k => k in roh);
+    const bekannt = ['pflanzen', 'pflege', 'bilder', 'rasen', 'wiki', 'umbenennen', 'horstmann', 'verschieben', 'notizAnhaengen'].some(k => k in roh);
     const d = !Array.isArray(roh) && !bekannt ? (Object.values(roh).find(v => v)?.data ? { bilder: roh } : { wiki: roh }) : Array.isArray(roh) ? { [roh[0]?.care || roh[0]?.tasks ? 'pflege' : roh[0]?.data ? 'bilder' : 'pflanzen']: roh } : roh;
     const bilder = Array.isArray(d.bilder) ? d.bilder : Object.entries(d.bilder || {}).filter(([, v]) => v).map(([name, v]) => ({ name, ...v }));
     const pl = [...plants];
@@ -402,6 +402,12 @@ async function importDatei(e) {
     for (const v of d.verschieben || []) {
       const q = pl.find(r => passt(r, v.name)); if (!q || q.liste === v.liste) continue;
       await send(doc(db, 'users', uid, 'plants', q.id), { liste: v.liste }); q.liste = v.liste; z.verschoben = (z.verschoben || 0) + 1;
+    }
+    // Text an die Notiz anhängen (vorhandene Notiz bleibt, nichts doppelt)
+    for (const v of d.notizAnhaengen || []) {
+      const q = pl.find(r => passt(r, v.name)); if (!q || (q.notiz || '').includes(v.text)) continue;
+      q.notiz = (q.notiz ? q.notiz + '\n' : '') + v.text;
+      await send(doc(db, 'users', uid, 'plants', q.id), { notiz: q.notiz }); z.notizen = (z.notizen || 0) + 1;
     }
     for (const x of d.pflanzen || []) {
       if (finde(x)) continue;   // vorhandene Pflanzen bleiben unverändert (eigene Eingaben)
@@ -434,7 +440,7 @@ async function importDatei(e) {
       const a = rasen || {};
       await setDoc(rasenRef(), { ...d.rasen, erledigt: a.erledigt || {}, ...(a.flaechen ? { flaechen: a.flaechen } : {}), ...(a.boden?.werte ? { boden: { ...d.rasen.boden, werte: a.boden.werte, datum: a.boden.datum || d.rasen.boden?.datum, flaecheId: a.boden.flaecheId || '' } } : {}) });
     }
-    msg.textContent = `Fertig: ${z.neu} neue Pflanzen${z.umbenannt ? ', ' + z.umbenannt + ' umbenannt' : ''}${z.verschoben ? ', ' + z.verschoben + ' verschoben' : ''}, ${z.pflege} Pflegehinweise, ${z.bilder} Bilder${z.wiki ? ', ' + z.wiki + ' Wikipedia-Links' : ''}${z.horstmann ? ', ' + z.horstmann + ' Horstmann-Links' : ''}${d.rasen ? ', Rasendaten' : ''}.`;
+    msg.textContent = `Fertig: ${z.neu} neue Pflanzen${z.umbenannt ? ', ' + z.umbenannt + ' umbenannt' : ''}${z.verschoben ? ', ' + z.verschoben + ' verschoben' : ''}${z.notizen ? ', ' + z.notizen + ' Notizen ergänzt' : ''}, ${z.pflege} Pflegehinweise, ${z.bilder} Bilder${z.wiki ? ', ' + z.wiki + ' Wikipedia-Links' : ''}${z.horstmann ? ', ' + z.horstmann + ' Horstmann-Links' : ''}${d.rasen ? ', Rasendaten' : ''}.`;
   } catch (err) { msg.textContent = 'Import fehlgeschlagen: ' + err.message; }
   e.target.value = '';
 }
