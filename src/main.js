@@ -313,24 +313,56 @@ function rasenSeite() {
 }
 
 // ---------- Einstellungen / Import ----------
+// Meldungen überleben das Neuzeichnen der Seite (nach Import oder Wiederherstellung aktualisieren sich die Daten und die Seite wird neu aufgebaut).
+let letzteMeldung = '';
+const setMsg = t => { letzteMeldung = t; const m = document.getElementById('msg'); if (m) m.textContent = t; };
+const msgObj = { set textContent(t) { setMsg(t); } };
 function einstellungen() {
   const c = cfg();
   M(`<h1>⚙️ Mehr</h1>
   <div class="karte"><h3>Standort für Frostwarnung</h3><div class="reihe"><input type="text" id="ort" value="${esc(c.ort)}" style="max-width:200px"><input type="number" step="0.0001" id="lat" value="${c.lat}" style="max-width:120px"><input type="number" step="0.0001" id="lon" value="${c.lon}" style="max-width:120px"><button id="sv">Speichern</button></div></div>
   <div class="karte"><h3>Daten importieren</h3><p class="klein">Eine Datei mit Pflanzen, Pflegehinweisen, Vermehrung, Rasendaten und Beispielbildern. Eigene Eingaben, Fotos und Haken bleiben erhalten; mehrfaches Importieren ist unbedenklich.</p><input type="file" accept=".json" id="imp"></div>
-  <div class="karte"><h3>Datensicherung</h3><button class="sek" id="exp">Alle Daten als Datei speichern</button></div>
-  <div class="karte"><button class="sek" id="out">Abmelden</button></div><p class="klein" id="msg"></p>`);
-  document.getElementById('sv').onclick = () => { localStorage.setItem('garten-cfg', JSON.stringify({ ort: ort.value, lat: +lat.value, lon: +lon.value })); ladeWetter(); msg.textContent = 'Gespeichert.'; };
+  <div class="karte"><h3>Datensicherung</h3><p class="klein">Sichert alle Pflanzen mit Notizen, Aufgaben-Haken, eigenen Fotos und Beispielbildern sowie die Rasendaten in einer Datei.</p><button class="sek" id="exp">Alle Daten als Datei speichern</button>
+  <p class="klein" style="margin-top:14px">Wiederherstellen aus einer Sicherungsdatei. Gleiche Pflanzen und die Rasendaten werden dabei ersetzt, du wirst vorher gefragt.</p><input type="file" accept=".json" id="rst"></div>
+  <div class="karte"><button class="sek" id="out">Abmelden</button></div><p class="klein" id="msg">${esc(letzteMeldung)}</p>`);
+  document.getElementById('sv').onclick = () => { localStorage.setItem('garten-cfg', JSON.stringify({ ort: ort.value, lat: +lat.value, lon: +lon.value })); ladeWetter(); setMsg('Gespeichert.'); };
   document.getElementById('out').onclick = () => signOut(auth);
   document.getElementById('exp').onclick = () => {
-    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([JSON.stringify(plants, null, 1)], { type: 'application/json' })), download: `garten-sicherung-${new Date().toISOString().slice(0, 10)}.json` }); a.click();
+    const sicherung = { art: 'garten-sicherung', version: 2, datum: new Date().toISOString(), pflanzen: plants, rasen };
+    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([JSON.stringify(sicherung)], { type: 'application/json' })), download: `garten-sicherung-${new Date().toISOString().slice(0, 10)}.json` }); a.click();
+    setMsg(`Gesichert: ${plants.length} Pflanzen${rasen ? ' und Rasendaten' : ''}.`);
   };
+  document.getElementById('rst').onchange = wiederherstellen;
   document.getElementById('imp').onchange = importDatei;
+}
+// Wiederherstellung aus einer Sicherungsdatei (Mehr → Datensicherung). Ersetzt gleiche Pflanzen und die Rasendaten, aber erst nach Rückfrage.
+async function wiederherstellen(e) {
+  const f = e.target.files[0]; if (!f) return;
+  const msg = msgObj;
+  try {
+    const roh = JSON.parse(await f.text());
+    const pf = Array.isArray(roh) ? roh : roh.pflanzen;
+    if (!Array.isArray(pf) || !pf.every(x => x && x.id && x.name)) throw new Error('Das ist keine Sicherungsdatei der Garten-App.');
+    const vorhanden = new Set(plants.map(q => q.id));
+    const ersetzt = pf.filter(x => vorhanden.has(x.id)).length;
+    const frage = `Sicherung vom ${roh.datum ? new Date(roh.datum).toLocaleString('de-DE') : 'unbekanntem Datum'}: ${pf.length} Pflanzen${roh.rasen ? ' und Rasendaten' : ''}.\n\n${ersetzt} vorhandene Pflanzen${roh.rasen && rasen ? ' und die jetzigen Rasendaten' : ''} werden durch den Stand der Sicherung ersetzt. Pflanzen, die nur in der App stehen, bleiben erhalten.\n\nWiederherstellen?`;
+    if (!confirm(frage)) { msg.textContent = 'Abgebrochen, nichts geändert.'; e.target.value = ''; return; }
+    let batch = writeBatch(db), cnt = 0;
+    for (const x of pf) {
+      const { id, ...daten } = x;
+      batch.set(doc(db, 'users', uid, 'plants', id), daten);
+      if (++cnt >= 20) { await batch.commit(); batch = writeBatch(db); cnt = 0; }
+    }
+    await batch.commit();
+    if (roh.rasen) await setDoc(rasenRef(), roh.rasen);
+    msg.textContent = `Wiederhergestellt: ${pf.length} Pflanzen${roh.rasen ? ' und Rasendaten' : ''}.`;
+  } catch (err) { msg.textContent = 'Wiederherstellung fehlgeschlagen: ' + err.message; }
+  e.target.value = '';
 }
 // Gesamtimport: Liste (alt) oder Objekt { pflanzen, pflege, bilder, rasen }. Eigene Eingaben und Fotos werden nie überschrieben.
 async function importDatei(e) {
   const f = e.target.files[0]; if (!f) return;
-  const msg = document.getElementById('msg');
+  const msg = msgObj;
   try {
     const roh = JSON.parse(await f.text());
     const bekannt = ['pflanzen', 'pflege', 'bilder', 'rasen', 'wiki', 'umbenennen', 'horstmann'].some(k => k in roh);
