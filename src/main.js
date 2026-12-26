@@ -299,10 +299,7 @@ function einstellungen() {
   const c = cfg();
   M(`<h1>⚙️ Mehr</h1>
   <div class="karte"><h3>Standort für Frostwarnung</h3><div class="reihe"><input type="text" id="ort" value="${esc(c.ort)}" style="max-width:200px"><input type="number" step="0.0001" id="lat" value="${c.lat}" style="max-width:120px"><input type="number" step="0.0001" id="lon" value="${c.lon}" style="max-width:120px"><button id="sv">Speichern</button></div></div>
-  <div class="karte"><h3>Pflanzen importieren</h3><p class="klein">JSON-Datei mit deinen Pflanzen (aus der Gardify-Übernahme). Vorhandene Pflanzen mit gleichem Namen werden aktualisiert.</p><input type="file" accept=".json" id="imp1"></div>
-  <div class="karte"><h3>Pflegehinweise importieren</h3><p class="klein">JSON-Datei mit Pflegehinweisen und Aufgaben je lateinischem Namen.</p><input type="file" accept=".json" id="imp2"></div>
-  <div class="karte"><h3>Beispielbilder importieren</h3><p class="klein">Datei bilder.json (freie Fotos von Wikimedia Commons mit Urheber und Lizenz). Eigene Fotos haben immer Vorrang.</p><input type="file" accept=".json" id="imp3"></div>
-  <div class="karte"><h3>Rasendaten importieren</h3><p class="klein">Datei rasen.json (Düngeplan, Bodenanalyse, Pflegeregeln).</p><input type="file" accept=".json" id="imp4"></div>
+  <div class="karte"><h3>Daten importieren</h3><p class="klein">Eine Datei mit Pflanzen, Pflegehinweisen, Vermehrung, Rasendaten und Beispielbildern. Eigene Eingaben, Fotos und Haken bleiben erhalten; mehrfaches Importieren ist unbedenklich.</p><input type="file" accept=".json" id="imp"></div>
   <div class="karte"><h3>Datensicherung</h3><button class="sek" id="exp">Alle Daten als Datei speichern</button></div>
   <div class="karte"><button class="sek" id="out">Abmelden</button></div><p class="klein" id="msg"></p>`);
   document.getElementById('sv').onclick = () => { localStorage.setItem('garten-cfg', JSON.stringify({ ort: ort.value, lat: +lat.value, lon: +lon.value })); ladeWetter(); msg.textContent = 'Gespeichert.'; };
@@ -310,50 +307,43 @@ function einstellungen() {
   document.getElementById('exp').onclick = () => {
     const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([JSON.stringify(plants, null, 1)], { type: 'application/json' })), download: `garten-sicherung-${new Date().toISOString().slice(0, 10)}.json` }); a.click();
   };
-  document.getElementById('imp1').onchange = e => importDatei(e, 'pflanzen');
-  document.getElementById('imp2').onchange = e => importDatei(e, 'pflege');
-  document.getElementById('imp3').onchange = e => importDatei(e, 'bilder');
-  document.getElementById('imp4').onchange = async e => {
-    const f = e.target.files[0]; if (!f) return;
-    try { const d = JSON.parse(await f.text()); const alt = rasen?.erledigt || {}; await setDoc(rasenRef(), { ...d, erledigt: alt, ...(rasen?.boden?.werte ? { boden: { ...d.boden, werte: rasen.boden.werte, datum: rasen.boden.datum || d.boden?.datum } } : {}) }); msg.textContent = 'Rasendaten importiert.'; }
-    catch (err) { msg.textContent = 'Import fehlgeschlagen: ' + err.message; }
-    e.target.value = '';
-  };
+  document.getElementById('imp').onchange = importDatei;
 }
-async function importDatei(e, art) {
+// Gesamtimport: Liste (alt) oder Objekt { pflanzen, pflege, bilder, rasen }. Eigene Eingaben und Fotos werden nie überschrieben.
+async function importDatei(e) {
   const f = e.target.files[0]; if (!f) return;
   const msg = document.getElementById('msg');
   try {
-    let daten = JSON.parse(await f.text());
-    if (art === 'bilder' && !Array.isArray(daten)) daten = Object.entries(daten).filter(([, v]) => v).map(([name, v]) => ({ name, ...v }));
-    if (!Array.isArray(daten)) throw new Error('Erwartet wird eine Liste.');
-    let n = 0, batch = writeBatch(db), cnt = 0;
-    for (const d of daten) {
-      let p;
-      if (art === 'pflanzen') {
-        const id = d.id || slug(d.latin || d.name);
-        p = [id, { name: d.name, latin: d.latin || '', count: d.count || 1, liste: d.liste || '', standort: d.standort || 'Beet', ...(d.standortAbgeleitet ? { standortAbgeleitet: true } : {}), ...(d.notiz ? { notiz: d.notiz } : {}) }];
-      } else if (art === 'bilder') {
-        const x = plants.find(q => norm(q.name) === norm(d.name)); if (!x) continue;
-        batch.set(doc(db, 'users', uid, 'plants', x.id), { beispielbild: { data: d.data, urheber: d.urheber, lizenz: d.lizenz, seite: d.seite, beispiel: !!d.beispiel } }, { merge: true }); n++; cnt++;
-        if (cnt >= 100) { await batch.commit(); batch = writeBatch(db); cnt = 0; }
-        continue;
-      } else {
-        const t = plants.filter(x => norm(x.latin) === norm(d.latin) || (d.name && norm(x.name) === norm(d.name)));
-        if (!t.length) continue;
-        for (const x of t) {
-          const alt = new Map((x.tasks || []).map(a => [a.id, a]));
-          const tasks = (d.tasks || []).map((a, i) => ({ id: a.id || 't' + i, titel: a.titel, monate: a.monate || [], erledigt: alt.get(a.id || 't' + i)?.erledigt || {} }));
-          batch.set(doc(db, 'users', uid, 'plants', x.id), { care: d.care || {}, tasks }, { merge: true }); n++; cnt++;
-          if (cnt >= 400) { await batch.commit(); batch = writeBatch(db); cnt = 0; }
-        }
-        continue;
+    const roh = JSON.parse(await f.text());
+    const d = Array.isArray(roh) ? { [roh[0]?.care || roh[0]?.tasks ? 'pflege' : roh[0]?.data ? 'bilder' : 'pflanzen']: roh } : roh;
+    const bilder = Array.isArray(d.bilder) ? d.bilder : Object.entries(d.bilder || {}).filter(([, v]) => v).map(([name, v]) => ({ name, ...v }));
+    const pl = [...plants];
+    let batch = writeBatch(db), cnt = 0; const z = { neu: 0, pflege: 0, bilder: 0 };
+    const send = async (ref, data, force) => { batch.set(ref, data, { merge: true }); if (++cnt >= (force || 100)) { await batch.commit(); batch = writeBatch(db); cnt = 0; } };
+    const finde = x => pl.find(q => norm(q.name) === norm(x.name) || (x.latin && norm(q.latin) === norm(x.latin) && norm(q.name) === norm(x.name)));
+    for (const x of d.pflanzen || []) {
+      if (finde(x)) continue;   // vorhandene Pflanzen bleiben unverändert (eigene Eingaben)
+      const nid = x.id || slug(x.latin || x.name); pl.push({ id: nid, name: x.name, latin: x.latin || '', tasks: [] });
+      await send(doc(db, 'users', uid, 'plants', nid), { name: x.name, latin: x.latin || '', count: x.count || 1, liste: x.liste || '', standort: x.standort || 'Beet', ...(x.standortAbgeleitet ? { standortAbgeleitet: true } : {}), ...(x.notiz ? { notiz: x.notiz } : {}) }); z.neu++;
+    }
+    await batch.commit(); batch = writeBatch(db); cnt = 0;
+    for (const x of d.pflege || []) {
+      for (const t of pl.filter(q => norm(q.latin) === norm(x.latin) || (x.name && norm(q.name) === norm(x.name)))) {
+        const alt = new Map((t.tasks || []).map(a => [a.id, a]));
+        const tasks = (x.tasks || []).map((a, i) => ({ id: a.id || 't' + i, titel: a.titel, monate: a.monate || [], erledigt: alt.get(a.id || 't' + i)?.erledigt || {} }));
+        await send(doc(db, 'users', uid, 'plants', t.id), { care: x.care || {}, tasks }, 400); z.pflege++;
       }
-      batch.set(doc(db, 'users', uid, 'plants', p[0]), p[1], { merge: true }); n++; cnt++;
-      if (cnt >= 400) { await batch.commit(); batch = writeBatch(db); cnt = 0; }
+    }
+    for (const b of bilder) {
+      const t = pl.find(q => norm(q.name) === norm(b.name)); if (!t) continue;
+      await send(doc(db, 'users', uid, 'plants', t.id), { beispielbild: { data: b.data, urheber: b.urheber, lizenz: b.lizenz, seite: b.seite, beispiel: !!b.beispiel } }); z.bilder++;
     }
     await batch.commit();
-    msg.textContent = `${n} Einträge importiert.`;
+    if (d.rasen) {
+      const a = rasen || {};
+      await setDoc(rasenRef(), { ...d.rasen, erledigt: a.erledigt || {}, ...(a.flaeche ? { flaeche: a.flaeche } : {}), ...(a.boden?.werte ? { boden: { ...d.rasen.boden, werte: a.boden.werte, datum: a.boden.datum || d.rasen.boden?.datum } } : {}) });
+    }
+    msg.textContent = `Fertig: ${z.neu} neue Pflanzen, ${z.pflege} Pflegehinweise, ${z.bilder} Bilder${d.rasen ? ', Rasendaten' : ''}.`;
   } catch (err) { msg.textContent = 'Import fehlgeschlagen: ' + err.message; }
   e.target.value = '';
 }
