@@ -182,7 +182,7 @@ function infoHtml(c) {
   return `<h2>Steckbrief</h2><div class="karte">${i.beschreibung ? `<p>${esc(i.beschreibung)}</p>` : ''}
     ${Object.entries(i.steckbrief || {}).map(([k, v]) => `<div class="klein"><b>${esc(k)}:</b> ${esc(v)}</div>`).join('')}</div>
     ${i.pflegeDetails ? `<h2>Pflege im Detail</h2><div class="karte">${Object.entries(i.pflegeDetails).map(([k, v]) => `<p><b>${esc(k)}</b><br>${esc(v)}</p>`).join('')}</div>` : ''}
-    <div class="karte ${i.giftigkeit?.quelle ? 'warn' : ''}"><b>☠️ Giftigkeit (Mensch und Haustiere):</b> ${esc(i.giftigkeit?.text || 'nicht geprüft')}${i.giftigkeit?.quelle ? ` <span class="klein">· Quelle: ${esc(i.giftigkeit.quelle)}</span>` : ''}</div>
+    <div class="karte ${/(?<!un)giftig für/.test(i.giftigkeit?.text || '') || /giftig\b/.test((i.giftigkeit?.text || '').replace(/ungiftig/g, '')) ? 'warn' : ''}"><b>☠️ Giftigkeit (Mensch und Haustiere):</b> ${esc(i.giftigkeit?.text || 'nicht geprüft')}${i.giftigkeit?.quelle ? ` <span class="klein">· Quelle: ${i.giftigkeit.url ? `<a href="${esc(i.giftigkeit.url)}" target="_blank" rel="noopener">${esc(i.giftigkeit.quelle)}</a>` : esc(i.giftigkeit.quelle)}</span>` : ''}</div>
     ${i.infoUrl ? `<p><a class="btn sek" href="${esc(i.infoUrl)}" target="_blank" rel="noopener">Ausführliche Infos: ${esc(i.infoTitel || 'Wikipedia')} ↗</a></p>` : ''}
     <p class="klein">${esc(i.quelle || '')}</p>`;
 }
