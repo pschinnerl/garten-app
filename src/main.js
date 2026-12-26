@@ -26,11 +26,11 @@ onAuthStateChanged(auth, user => {
   uid = user.uid;
   unsub = onSnapshot(collection(db, 'users', uid, 'plants'), snap => {
     plants = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => a.name.localeCompare(b.name, 'de'));
-    route();
+    datenGeaendert();
   }, err => { $app.innerHTML = `<main><div class="karte warn">Daten konnten nicht geladen werden: ${esc(err.message)}</div></main>`; });
   unsubR = onSnapshot(doc(db, 'users', uid, 'rasen', 'daten'), snap => {
     rasen = snap.exists() ? snap.data() : null;
-    if (!document.activeElement?.closest?.('#m') || !['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) route();
+    datenGeaendert();
   });
 });
 
@@ -68,17 +68,24 @@ function frostGefaehrdet(p, minTemp) {
 }
 
 // ---------- Routing ----------
-window.addEventListener('hashchange', route);
-function route() {
+window.addEventListener('hashchange', () => route());
+// Daten haben sich geändert: Seite neu zeichnen, aber Scrollposition behalten und nicht mitten in eine Eingabe hinein.
+const tippt = () => { const a = document.activeElement; return !!(a && a.closest?.('#m') && ['INPUT', 'TEXTAREA', 'SELECT'].includes(a.tagName) && a.type !== 'checkbox'); };
+let ausstehend = false;
+function datenGeaendert() { if (tippt()) { ausstehend = true; return; } route(true); }
+document.addEventListener('focusout', () => { if (ausstehend) setTimeout(() => { if (!tippt()) { ausstehend = false; route(true); } }, 200); });
+function route(behalten = false) {
   if (!uid) return;
+  ausstehend = false;
+  const y = window.scrollY;
   const [, seite = '', arg] = location.hash.split('/');
-  const r = { '': start, garten: garten, rasen: rasenSeite, pflanze: () => pflanze(arg), kalender, suche, einstellungen, neu: () => formular(null) }[seite] || start;
+  const r = { '': start, garten: garten, rasen: rasenSeite, pflanze: () => pflanze(arg), kalender, suche: garten, einstellungen, neu: () => formular(null) }[seite] || start;
   $app.innerHTML = tabs(seite) + '<main id="m"></main>';
   r();
-  window.scrollTo(0, 0);
+  window.scrollTo(0, behalten ? y : 0);
 }
 function tabs(s) {
-  const t = [['', '🏡', 'Start'], ['garten', '🪴', 'Garten'], ['kalender', '📅', 'Kalender'], ['rasen', '🌾', 'Rasen'], ['suche', '🔍', 'Suche'], ['einstellungen', '⚙️', 'Mehr']];
+  const t = [['', '🏡', 'Start'], ['garten', '🪴', 'Garten'], ['kalender', '📅', 'Kalender'], ['rasen', '🌾', 'Rasen'], ['einstellungen', '⚙️', 'Mehr']];
   return `<nav class="tabs">${t.map(([k, i, n]) => `<a href="#/${k}" class="${s === k || (k === 'garten' && s === 'pflanze') ? 'on' : ''}"><b>${i}</b>${n}</a>`).join('')}</nav>`;
 }
 const M = html => { document.getElementById('m').innerHTML = html; };
@@ -96,9 +103,16 @@ async function toggleAufgabe(pid, aid, key, wert) {
   const tasks = (p.tasks || []).map(a => a.id === aid ? { ...a, erledigt: { ...(a.erledigt || {}), [key]: wert } } : a);
   await updateDoc(doc(db, 'users', uid, 'plants', pid), { tasks });
 }
-function aufgabeHtml({ p, a, fertig }, key) {
+function aufgabeHtml({ p, a, fertig }, key, ohneTitel = false) {
   return `<label class="aufgabe ${fertig ? 'fertig' : ''}"><input type="checkbox" data-p="${p.id}" data-a="${esc(a.id)}" data-k="${key}" ${fertig ? 'checked' : ''}>
-    <span><b>${esc(a.titel)}</b><br><a class="klein" href="#/pflanze/${p.id}">${esc(p.name)}</a></span></label>`;
+    <span>${ohneTitel ? `<a href="#/pflanze/${p.id}">${esc(p.name)}</a>` : `<b>${esc(a.titel)}</b><br><a class="klein" href="#/pflanze/${p.id}">${esc(p.name)}</a>`}</span></label>`;
+}
+// Gleiche Aufgaben mehrerer Pflanzen zusammenfassen: Titel einmal, darunter die Pflanzen.
+function aufgabenGruppiert(items, key) {
+  const g = new Map();
+  items.forEach(x => { const t = x.a.titel; if (!g.has(t)) g.set(t, []); g.get(t).push(x); });
+  return [...g].map(([t, l]) => l.length < 2 ? aufgabeHtml(l[0], key)
+    : `<div class="gruppe"><b>${esc(t)}</b><span class="badge">${l.length}</span>${l.map(x => aufgabeHtml(x, key, true)).join('')}</div>`).join('');
 }
 function bindAufgaben(root = document) {
   root.querySelectorAll('.aufgabe input').forEach(i => i.onchange = () => toggleAufgabe(i.dataset.p, i.dataset.a, i.dataset.k, i.checked));
@@ -122,26 +136,37 @@ function start() {
   M(`<h1>🏡 ${MONATE[jetzt.getMonth()]}</h1>${frost}
     ${rasenStartKarte(key, mon)}
     <h2>Aufgaben diesen Monat <span class="badge">${offen.length}</span></h2>
-    <div class="karte">${offen.length ? offen.slice(0, 25).map(x => aufgabeHtml(x, key)).join('') : '<div class="leer">Alles erledigt 🎉</div>'}${offen.length > 25 ? `<p class="klein">… und ${offen.length - 25} weitere im <a href="#/kalender">Kalender</a></p>` : ''}</div>
+    <div class="karte">${offen.length ? aufgabenGruppiert(offen.slice(0, 40), key) : '<div class="leer">Alles erledigt 🎉</div>'}${offen.length > 40 ? `<p class="klein">… und ${offen.length - 40} weitere im <a href="#/kalender">Kalender</a></p>` : ''}</div>
     <h2>Dein Garten</h2><div class="karte">${plants.length} Pflanzenarten, ${plants.reduce((s, p) => s + (p.count || 1), 0)} Stück${plants.length ? '' : ' – noch leer. Unter „Mehr“ kannst du deine Pflanzen importieren.'}</div>`);
   bindAufgaben();
 }
 
-// ---------- Garten ----------
-let filter = { liste: 'Alle', q: '' };
+// ---------- Garten (mit Suche und Filtern) ----------
+let filter = { liste: 'Alle', q: '', s: '', f: '', n: '' };
 function garten() {
   const listen = ['Alle', ...new Set(plants.map(p => p.liste).filter(Boolean))];
+  const aktiv = !!(filter.s || filter.f || filter.n);
+  const opt = (w, t) => `<option value="${w}" ${filter.s === w || filter.f === w || filter.n === w ? 'selected' : ''}>${t}</option>`;
   M(`<h1>🪴 Mein Garten</h1>
-    <input type="search" id="q" placeholder="Garten durchsuchen" value="${esc(filter.q)}">
+    <input type="search" id="q" placeholder="Name, lateinischer Name oder Notiz" value="${esc(filter.q)}">
     <div class="chips">${listen.map(l => `<button data-l="${esc(l)}" class="${filter.liste === l ? 'on' : ''}">${esc(l)}</button>`).join('')}</div>
-    <div class="liste" id="lst"></div><a class="btn fab" href="#/neu">＋ Pflanze</a>`);
+    <details class="filter" ${aktiv ? 'open' : ''}><summary>Weitere Filter${aktiv ? ' (aktiv)' : ''}</summary>
+      <div class="reihe" style="margin-top:8px"><select id="fs"><option value="">Standort: alle</option>${['Beet', 'Topf', 'Zimmer'].map(x => opt(x, x)).join('')}</select>
+      <select id="ff"><option value="">Frosthärte: alle</option>${opt('empf', 'empfindlich (nur bis -10 °C)')}${opt('hart', 'winterhart (unter -15 °C)')}${opt('unb', 'unbekannt')}</select>
+      <select id="fn"><option value="">Notiz: egal</option>${opt('1', 'mit Notiz')}</select></div></details>
+    <p class="klein" id="anz"></p><div class="liste" id="lst"></div><a class="btn fab" href="#/neu">＋ Pflanze</a>`);
   const zeig = () => {
-    const q = norm(filter.q);
-    const l = plants.filter(p => (filter.liste === 'Alle' || p.liste === filter.liste) && (!q || norm(p.name + ' ' + p.latin + ' ' + (p.notiz || '')).includes(q)));
+    const q = norm(filter.q), { s: st, f, n } = filter;
+    const l = plants.filter(p => (filter.liste === 'Alle' || p.liste === filter.liste) && (!q || norm(p.name + ' ' + p.latin + ' ' + (p.notiz || '')).includes(q)) && (!st || p.standort === st) && (!n || p.notiz) &&
+      (!f || (f === 'unb' ? typeof p.care?.frosthaerte !== 'number' : f === 'empf' ? p.care?.frosthaerte > -10 : p.care?.frosthaerte < -15)));
+    document.getElementById('anz').textContent = `${l.length} von ${plants.length} Pflanzen`;
     document.getElementById('lst').innerHTML = l.map(zeile).join('') || '<div class="leer">Keine Pflanzen gefunden.</div>';
   };
   zeig();
   document.getElementById('q').oninput = e => { filter.q = e.target.value; zeig(); };
+  document.getElementById('fs').onchange = e => { filter.s = e.target.value; zeig(); };
+  document.getElementById('ff').onchange = e => { filter.f = e.target.value; zeig(); };
+  document.getElementById('fn').onchange = e => { filter.n = e.target.value; zeig(); };
   document.querySelectorAll('.chips button').forEach(b => b.onclick = () => { filter.liste = b.dataset.l; garten(); });
 }
 function zeile(p) {
@@ -236,31 +261,14 @@ function kalender() {
   const jahr = new Date().getFullYear();
   const key = `${jahr}-${String(kalMonat).padStart(2, '0')}`;
   const a = aufgabenFuerMonat(key, kalMonat);
-  const gruppen = {};
-  a.forEach(x => (gruppen[x.a.titel] ||= []).push(x));
   M(`<h1>📅 Kalender</h1><div class="chips">${MONATE.map((m, i) => `<button data-m="${i + 1}" class="${kalMonat === i + 1 ? 'on' : ''}">${m.slice(0, 3)}</button>`).join('')}</div>
    <h2>${MONATE[kalMonat - 1]} ${jahr} <span class="badge">${a.filter(x => !x.fertig).length} offen</span></h2>
-   ${a.length ? `<div class="karte">${a.sort((u, v) => u.fertig - v.fertig || u.p.name.localeCompare(v.p.name, 'de')).map(x => aufgabeHtml(x, key)).join('')}</div>` : '<div class="karte leer">Keine Aufgaben in diesem Monat.</div>'}`);
+   ${a.length ? `<div class="karte">${aufgabenGruppiert(a.sort((u, v) => u.fertig - v.fertig || u.p.name.localeCompare(v.p.name, 'de')), key)}</div>` : '<div class="karte leer">Keine Aufgaben in diesem Monat.</div>'}`);
   const vm = plants.filter(p => (p.care?.vermehrung?.monate || []).includes(kalMonat));
   document.getElementById('m').insertAdjacentHTML('beforeend', `<h2>Vermehren im ${MONATE[kalMonat - 1]} <span class="badge">${vm.length}</span></h2>
     <div class="karte">${vm.length ? vm.map(p => `<div class="aufgabe"><span><b>${esc(p.care.vermehrung.methode)}</b><br><a class="klein" href="#/pflanze/${p.id}">${esc(p.name)}</a></span></div>`).join('') : '<div class="leer">Nichts zu vermehren in diesem Monat.</div>'}</div>`);
   document.querySelectorAll('.chips button').forEach(b => b.onclick = () => { kalMonat = +b.dataset.m; kalender(); });
   bindAufgaben();
-}
-
-// ---------- Suche ----------
-function suche() {
-  M(`<h1>🔍 Suche & Filter</h1><input type="search" id="q" placeholder="Name, lateinischer Name oder Notiz">
-  <div class="reihe" style="margin-top:8px"><select id="fs"><option value="">Standort: alle</option><option>Beet</option><option>Topf</option><option>Zimmer</option></select>
-  <select id="ff"><option value="">Frosthärte: alle</option><option value="empf">empfindlich (nur bis -10 °C)</option><option value="hart">winterhart (unter -15 °C)</option><option value="unb">unbekannt</option></select>
-  <select id="fn"><option value="">Notiz: egal</option><option value="1">mit Notiz</option></select></div><div class="liste" id="r"></div>`);
-  const zeig = () => {
-    const q = norm(document.getElementById('q').value), s = fs.value, f = ff.value, nn = fn.value;
-    const res = plants.filter(p => (!q || norm(p.name + ' ' + p.latin + ' ' + (p.notiz || '')).includes(q)) && (!s || p.standort === s) && (!nn || p.notiz) &&
-      (!f || (f === 'unb' ? typeof p.care?.frosthaerte !== 'number' : f === 'empf' ? p.care?.frosthaerte > -10 : p.care?.frosthaerte < -15)));
-    document.getElementById('r').innerHTML = `<p class="klein">${res.length} Treffer</p>` + res.map(zeile).join('');
-  };
-  ['q', 'fs', 'ff', 'fn'].forEach(i => document.getElementById(i).oninput = zeig); zeig();
 }
 
 // ---------- Rasen ----------
@@ -274,6 +282,7 @@ function rasenStartKarte(key, mon) {
   if (!zeilen.length) return '';
   return `<div class="karte"><h3>🌾 Rasen diesen Monat</h3>${zeilen.map(z => `<p>${z}</p>`).join('')}<a href="#/rasen">Zum Düngeplan</a></div>`;
 }
+const rasenAuf = { plan: false, boden: false, pflege: false };
 const STD_WERTE = ['pH-Wert', 'Phosphor (P2O5)', 'Kalium (K2O)', 'Magnesium (Mg)', 'Kalk (CaCO3)', 'Humus', 'Stickstoff'];
 function rasenSeite() {
   const jetzt = new Date(), mon = jetzt.getMonth() + 1, key = monatKey(jetzt);
@@ -282,24 +291,33 @@ function rasenSeite() {
   }
   const fls = flaechenListe(), b = rasen.boden || {};
   const werte = b.werte?.length ? b.werte : STD_WERTE.map(name => ({ name, wert: '', einheit: '', bewertung: '' }));
+  const planKarte = e => `<div class="karte" style="${e.monat === mon ? 'border:2px solid #7bb36a' : ''}"><b>${MONATE[e.monat - 1]}: ${esc(e.produkt)}</b> <span class="klein">(${e.menge} g/m²)</span>
+     ${fls.map(fl => { const k = `${key.slice(0, 4)}-${String(e.monat).padStart(2, '0')}-${e.produkt}@${fl.id}`, fertig = !!(rasen.erledigt || {})[k];
+       return `<label class="aufgabe ${fertig ? 'fertig' : ''}"><input type="checkbox" data-k="${esc(k)}" ${fertig ? 'checked' : ''}><span><b>${esc(fl.name)}</b>: ${kg(e.menge, fl.m2)} <span class="klein">bei ${fl.m2} m²</span></span></label>`; }).join('')}</div>`;
+  // Aktueller und nächster Monat offen, der Rest eingeklappt
+  const nm = mon % 12 + 1, plan = rasen.plan || [];
+  const jetztPlan = plan.filter(e => e.monat === mon || e.monat === nm), restPlan = plan.filter(e => e.monat !== mon && e.monat !== nm);
+  const restOffen = restPlan.reduce((t, e) => t + fls.filter(fl => !(rasen.erledigt || {})[`${key.slice(0, 4)}-${String(e.monat).padStart(2, '0')}-${e.produkt}@${fl.id}`]).length, 0);
+  const planBlock = jetztPlan.map(planKarte).join('') + (jetztPlan.length ? '' : '<div class="karte leer">In diesem und im nächsten Monat ist nichts zu düngen.</div>')
+    + (restPlan.length ? `<details class="karte" data-auf="plan" ${rasenAuf.plan ? 'open' : ''}><summary>Übrige Monate (${restPlan.length}, ${restOffen} offen)</summary>${restPlan.map(planKarte).join('')}</details>` : '');
   M(`<h1>🌾 Rasen</h1>
    <div class="karte"><h3>Rasenflächen</h3>${fls.map((x, i) => `<div class="reihe"><input type="text" data-fn="${i}" value="${esc(x.name)}"><input type="number" min="1" data-fm="${i}" value="${x.m2}" style="max-width:90px"><span class="klein">m²</span><button class="sek" data-fd="${i}" ${fls.length < 2 ? 'disabled' : ''}>✕</button></div>`).join('')}
    <div class="reihe" style="margin-top:8px"><button class="sek" id="fadd">＋ Fläche</button><button id="fsv">Flächen speichern</button><span class="klein">Summe ${fls.reduce((t, x) => t + (+x.m2 || 0), 0)} m²</span></div>
    ${rasen.flaecheHinweis ? `<p class="klein">${esc(rasen.flaecheHinweis)}</p>` : ''}</div>
    <h2>Düngeplan ${rasen.planGueltigBis ? `<span class="klein">(gültig bis ${esc(rasen.planGueltigBis)}, Mengen je Fläche umgerechnet)</span>` : ''}</h2>
-   ${(rasen.plan || []).map(e => `<div class="karte" style="${e.monat === mon ? 'border:2px solid #7bb36a' : ''}"><b>${MONATE[e.monat - 1]}: ${esc(e.produkt)}</b> <span class="klein">(${e.menge} g/m²)</span>
-     ${fls.map(fl => { const k = `${key.slice(0, 4)}-${String(e.monat).padStart(2, '0')}-${e.produkt}@${fl.id}`, fertig = !!(rasen.erledigt || {})[k];
-       return `<label class="aufgabe ${fertig ? 'fertig' : ''}"><input type="checkbox" data-k="${esc(k)}" ${fertig ? 'checked' : ''}><span><b>${esc(fl.name)}</b>: ${kg(e.menge, fl.m2)} <span class="klein">bei ${fl.m2} m²</span></span></label>`; }).join('')}</div>`).join('')}
+   ${planBlock}
    ${(rasen.planHinweise || []).length ? `<div class="karte"><ul class="klein">${rasen.planHinweise.map(h => `<li>${esc(h)}</li>`).join('')}</ul></div>` : ''}
    ${(rasen.widersprueche || []).length ? `<div class="karte warn"><h3>⚠️ Bitte prüfen</h3><ul>${rasen.widersprueche.map(h => `<li>${esc(h)}</li>`).join('')}</ul></div>` : ''}
-   <h2>Bodenanalyse</h2>
+   <details class="detail" data-auf="boden" ${rasenAuf.boden ? 'open' : ''}><summary><h2>Bodenanalyse</h2></summary>
    <div class="karte"><p class="klein">gemessen auf: <select id="bfl"><option value="">Fläche unbekannt</option>${fls.map(x => `<option value="${esc(x.id)}" ${b.flaecheId === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>${b.flaecheId ? '' : ' (' + esc(b.flaecheHinweis || 'nicht dokumentiert') + ')'}<br>${esc(b.labor || '')}${b.datum ? ' · Analysedatum ' + new Date(b.datum).toLocaleDateString('de-DE') : ''}${b.auftrag ? ' · Auftrag ' + esc(b.auftrag) : ''}<br>${esc(b.bodenart || '')}</p>
    <div class="grid">${werte.map((w, i) => `<div class="reihe"><label style="flex:2">${esc(w.name)}<input type="text" data-w="${i}" value="${esc(w.wert)}" placeholder="Wert"></label><label style="flex:1">Einheit<input type="text" data-e="${i}" value="${esc(w.einheit)}"></label></div>${w.bewertung ? `<div class="klein" style="margin-top:-6px">${w.klasse ? 'Klasse ' + esc(w.klasse) + ': ' : ''}${esc(w.bewertung)}</div>` : ''}`).join('')}</div>
    <label>Analysedatum<input type="date" id="bd" value="${esc(b.datum || '')}"></label>
    ${b.empfehlung ? `<p>${esc(b.empfehlung)}</p>` : ''}${b.naechste ? `<p class="klein">${esc(b.naechste)}</p>` : ''}
    <button id="bsv">Bodenanalyse speichern</button> <span class="klein" id="bmsg"></span></div>
-   <h2>Rasenpflege</h2><div class="karte">${(rasen.regeln || []).map(r => `<p><b>${esc(r.titel)}</b><br>${esc(r.text)}</p>`).join('')}</div>
+   </details>
+   <details class="detail" data-auf="pflege" ${rasenAuf.pflege ? 'open' : ''}><summary><h2>Rasenpflege</h2></summary><div class="karte">${(rasen.regeln || []).map(r => `<p><b>${esc(r.titel)}</b><br>${esc(r.text)}</p>`).join('')}</div></details>
    <p class="klein">${esc(rasen.quelle || '')}</p>`);
+  document.querySelectorAll('[data-auf]').forEach(d => d.addEventListener('toggle', () => { rasenAuf[d.dataset.auf] = d.open; }));
   const lies = () => fls.map((x, i) => ({ ...x, name: document.querySelector(`[data-fn="${i}"]`).value.trim() || x.name, m2: +document.querySelector(`[data-fm="${i}"]`).value || x.m2 }));
   document.getElementById('fsv').onclick = () => setDoc(rasenRef(), { flaechen: lies() }, { merge: true });
   document.getElementById('fadd').onclick = () => setDoc(rasenRef(), { flaechen: [...lies(), { id: 'f' + Date.now().toString(36), name: 'Neue Fläche', m2: 50 }] }, { merge: true });
