@@ -14,18 +14,24 @@ const STANDORT_ICON = { Beet: '🌱', Topf: '🪴', Zimmer: '🏠' };
 
 let uid = null;
 let plants = [];          // alle Pflanzen des Nutzers
-let unsub = null;
+let unsub = null, unsubR = null;
+let rasen = null;        // Rasendaten (Düngeplan, Bodenanalyse)
 const cfg = () => JSON.parse(localStorage.getItem('garten-cfg') || '{"lat":52.2276,"lon":11.0108,"ort":"Helmstedt"}');
 
 // ---------- Anmeldung ----------
 onAuthStateChanged(auth, user => {
   if (unsub) { unsub(); unsub = null; }
-  if (!user) { uid = null; plants = []; return renderLogin(); }
+  if (unsubR) { unsubR(); unsubR = null; }
+  if (!user) { uid = null; plants = []; rasen = null; return renderLogin(); }
   uid = user.uid;
   unsub = onSnapshot(collection(db, 'users', uid, 'plants'), snap => {
     plants = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => a.name.localeCompare(b.name, 'de'));
     route();
   }, err => { $app.innerHTML = `<main><div class="karte warn">Daten konnten nicht geladen werden: ${esc(err.message)}</div></main>`; });
+  unsubR = onSnapshot(doc(db, 'users', uid, 'rasen', 'daten'), snap => {
+    rasen = snap.exists() ? snap.data() : null;
+    if (!document.activeElement?.closest?.('#m') || !['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) route();
+  });
 });
 
 function renderLogin(fehler = '') {
@@ -66,13 +72,13 @@ window.addEventListener('hashchange', route);
 function route() {
   if (!uid) return;
   const [, seite = '', arg] = location.hash.split('/');
-  const r = { '': start, garten: garten, pflanze: () => pflanze(arg), kalender, suche, einstellungen, neu: () => formular(null) }[seite] || start;
+  const r = { '': start, garten: garten, rasen: rasenSeite, pflanze: () => pflanze(arg), kalender, suche, einstellungen, neu: () => formular(null) }[seite] || start;
   $app.innerHTML = tabs(seite) + '<main id="m"></main>';
   r();
   window.scrollTo(0, 0);
 }
 function tabs(s) {
-  const t = [['', '🏡', 'Start'], ['garten', '🪴', 'Garten'], ['kalender', '📅', 'Kalender'], ['suche', '🔍', 'Suche'], ['einstellungen', '⚙️', 'Mehr']];
+  const t = [['', '🏡', 'Start'], ['garten', '🪴', 'Garten'], ['kalender', '📅', 'Kalender'], ['rasen', '🌾', 'Rasen'], ['suche', '🔍', 'Suche'], ['einstellungen', '⚙️', 'Mehr']];
   return `<nav class="tabs">${t.map(([k, i, n]) => `<a href="#/${k}" class="${s === k || (k === 'garten' && s === 'pflanze') ? 'on' : ''}"><b>${i}</b>${n}</a>`).join('')}</nav>`;
 }
 const M = html => { document.getElementById('m').innerHTML = html; };
@@ -114,6 +120,7 @@ function start() {
     } else frost = `<div class="karte">☀️ Kein Frost in den nächsten Tagen (tiefste Temperatur ${Math.round(minAll)} °C in ${esc(cfg().ort)}).</div>`;
   } else frost = '<div class="karte klein">Wetterdaten werden geladen …</div>';
   M(`<h1>🏡 ${MONATE[jetzt.getMonth()]}</h1>${frost}
+    ${rasenStartKarte(key, mon)}
     <h2>Aufgaben diesen Monat <span class="badge">${offen.length}</span></h2>
     <div class="karte">${offen.length ? offen.slice(0, 25).map(x => aufgabeHtml(x, key)).join('') : '<div class="leer">Alles erledigt 🎉</div>'}${offen.length > 25 ? `<p class="klein">… und ${offen.length - 25} weitere im <a href="#/kalender">Kalender</a></p>` : ''}</div>
     <h2>Dein Garten</h2><div class="karte">${plants.length} Pflanzenarten, ${plants.reduce((s, p) => s + (p.count || 1), 0)} Stück${plants.length ? '' : ' – noch leer. Unter „Mehr“ kannst du deine Pflanzen importieren.'}</div>`);
@@ -138,7 +145,7 @@ function garten() {
   document.querySelectorAll('.chips button').forEach(b => b.onclick = () => { filter.liste = b.dataset.l; garten(); });
 }
 function zeile(p) {
-  const f = p.fotos?.[0];
+  const f = p.fotos?.[0] || p.beispielbild?.data;
   return `<a class="zeile" href="#/pflanze/${p.id}">${f ? `<img class="thumb" src="${f}" alt="">` : `<div class="thumb">${STANDORT_ICON[p.standort] || '🌿'}</div>`}
     <div><div class="n">${esc(p.name)}${p.count > 1 ? `<span class="badge">${p.count}×</span>` : ''}${p.notiz ? '<span class="badge gelb">Notiz</span>' : ''}</div><div class="l">${esc(p.latin)}</div><div class="klein">${esc(p.liste || '')}</div></div></a>`;
 }
@@ -152,17 +159,27 @@ function pflanze(id) {
   const key = monatKey();
   M(`<p><a href="#/garten">← Garten</a></p>
     <h1>${esc(p.name)}</h1><div class="klein"><i>${esc(p.latin)}</i> · ${p.count || 1} Stück · ${esc(p.liste || 'ohne Liste')} · ${STANDORT_ICON[p.standort] || ''} ${esc(p.standort || '')}${p.standortAbgeleitet ? ' (aus Liste abgeleitet)' : ''}</div>
-    ${p.fotos?.length ? `<div class="fotos karte">${p.fotos.map(f => `<img src="${f}" alt="">`).join('')}</div>` : ''}
+    ${p.fotos?.length ? `<div class="fotos karte">${p.fotos.map(f => `<img src="${f}" alt="">`).join('')}</div>` : beispielHtml(p)}
     <h2>Pflege auf einen Blick</h2>
     ${Object.keys(c).length ? `<div class="pflege">${feld('☀️ Licht', c.licht)}${feld('💧 Wasser', c.wasser)}${feld('✂️ Schnitt', c.schnitt)}${feld('🌿 Düngung', c.duengung)}${feld('❄️ Frosthärte', typeof c.frosthaerte === 'number' ? `bis ${c.frosthaerte} °C` : '')}${feld('🏠 Überwinterung', c.ueberwinterung)}</div>
     ${c.besonderheiten ? `<div class="karte">${esc(c.besonderheiten)}</div>` : ''}
     ${c.giftig ? `<div class="karte warn">☠️ ${esc(c.giftig)}</div>` : ''}
     <p class="klein">${esc(c.quelle || 'Quelle nicht angegeben')}${c.quelleUrl ? ` · <a href="${esc(c.quelleUrl)}" target="_blank" rel="noopener">Quelle</a>` : ''}${c.ki ? ' · KI-erstellt, bitte prüfen' : ''}${c.frostPruefung ? `<br>Frosthärte: ${esc(c.frostPruefung)}` : ''}</p>` : '<div class="karte leer">Noch keine Pflegehinweise. Sie werden über „Mehr → Pflegehinweise importieren“ ergänzt.</div>'}
+    ${vermehrungHtml(c)}
     <h2>Aufgaben</h2><div class="karte">${(p.tasks || []).length ? p.tasks.map(a => `<div class="aufgabe ${(a.erledigt || {})[key] ? 'fertig' : ''}"><span><b>${esc(a.titel)}</b><br><span class="klein">${(a.monate || []).map(m => MONATE[m - 1].slice(0, 3)).join(', ') || 'jederzeit'}</span></span></div>`).join('') : '<div class="leer">Keine Aufgaben hinterlegt.</div>'}</div>
     ${p.notiz ? `<h2>Notizen</h2><div class="karte" style="white-space:pre-wrap">${esc(p.notiz)}</div>` : ''}
     <div class="reihe" style="margin-top:14px"><a class="btn sek" href="#/neu/${p.id}" id="bearb">Bearbeiten</a><label class="btn sek">📷 Foto<input type="file" accept="image/*" id="foto" hidden></label></div>`);
   document.getElementById('bearb').onclick = e => { e.preventDefault(); formular(p); };
   document.getElementById('foto').onchange = async e => { const f = e.target.files[0]; if (f) await fotoHinzu(p, f); };
+}
+function beispielHtml(p) {
+  const b = p.beispielbild; if (!b?.data) return '';
+  return `<div class="fotos karte"><img src="${b.data}" alt="Beispielbild"><p class="klein">${b.beispiel ? 'Beispielbild der Art (nicht diese Sorte)' : 'Beispielbild'} · Foto: ${esc(b.urheber)} · ${esc(b.lizenz)} · <a href="${esc(b.seite)}" target="_blank" rel="noopener">Wikimedia Commons</a><br>Ein eigenes Foto (📷) ersetzt das Beispielbild.</p></div>`;
+}
+function vermehrungHtml(c) {
+  const v = c.vermehrung; if (!v) return '';
+  return `<h2>Vermehrung</h2><div class="karte"><p><b>${esc(v.methode)}</b> · ${(v.monate || []).map(m => MONATE[m - 1].slice(0, 3)).join(', ')}</p><p>${esc(v.anleitung)}</p>
+    <p class="klein">${esc(v.quelle || '')}</p></div>`;
 }
 async function verkleinern(file, max = 900) {
   const bmp = await createImageBitmap(file);
@@ -213,6 +230,9 @@ function kalender() {
   M(`<h1>📅 Kalender</h1><div class="chips">${MONATE.map((m, i) => `<button data-m="${i + 1}" class="${kalMonat === i + 1 ? 'on' : ''}">${m.slice(0, 3)}</button>`).join('')}</div>
    <h2>${MONATE[kalMonat - 1]} ${jahr} <span class="badge">${a.filter(x => !x.fertig).length} offen</span></h2>
    ${a.length ? `<div class="karte">${a.sort((u, v) => u.fertig - v.fertig || u.p.name.localeCompare(v.p.name, 'de')).map(x => aufgabeHtml(x, key)).join('')}</div>` : '<div class="karte leer">Keine Aufgaben in diesem Monat.</div>'}`);
+  const vm = plants.filter(p => (p.care?.vermehrung?.monate || []).includes(kalMonat));
+  document.getElementById('m').insertAdjacentHTML('beforeend', `<h2>Vermehren im ${MONATE[kalMonat - 1]} <span class="badge">${vm.length}</span></h2>
+    <div class="karte">${vm.length ? vm.map(p => `<div class="aufgabe"><span><b>${esc(p.care.vermehrung.methode)}</b><br><a class="klein" href="#/pflanze/${p.id}">${esc(p.name)}</a></span></div>`).join('') : '<div class="leer">Nichts zu vermehren in diesem Monat.</div>'}</div>`);
   document.querySelectorAll('.chips button').forEach(b => b.onclick = () => { kalMonat = +b.dataset.m; kalender(); });
   bindAufgaben();
 }
@@ -232,6 +252,48 @@ function suche() {
   ['q', 'fs', 'ff', 'fn'].forEach(i => document.getElementById(i).oninput = zeig); zeig();
 }
 
+// ---------- Rasen ----------
+const rasenRef = () => doc(db, 'users', uid, 'rasen', 'daten');
+const kg = (gProQm, flaeche) => { const v = gProQm * flaeche / 1000; return (v >= 10 ? v.toFixed(0) : v.toFixed(1)).replace('.', ',') + ' kg'; };
+function rasenStartKarte(key, mon) {
+  const eintrag = (rasen?.plan || []).filter(e => e.monat === mon && !(rasen.erledigt || {})[key + '-' + e.produkt]);
+  if (!eintrag.length) return '';
+  return `<div class="karte"><h3>🌾 Rasen diesen Monat</h3>${eintrag.map(e => `<p>${esc(e.produkt)}: ${e.menge} g/m² (${kg(e.menge, rasen.flaeche || 100)} bei ${rasen.flaeche || 100} m²)</p>`).join('')}<a href="#/rasen">Zum Düngeplan</a></div>`;
+}
+const STD_WERTE = ['pH-Wert', 'Phosphor (P2O5)', 'Kalium (K2O)', 'Magnesium (Mg)', 'Kalk (CaCO3)', 'Humus', 'Stickstoff'];
+function rasenSeite() {
+  const jetzt = new Date(), mon = jetzt.getMonth() + 1, key = monatKey(jetzt);
+  if (!rasen) {
+    return M(`<h1>🌾 Rasen</h1><div class="karte leer">Noch keine Rasendaten. Unter <a href="#/einstellungen">Mehr</a> kannst du die Datei <b>rasen.json</b> importieren (Düngeplan und Bodenanalyse).</div>`);
+  }
+  const fl = rasen.flaeche || 100, b = rasen.boden || {};
+  const werte = b.werte?.length ? b.werte : STD_WERTE.map(name => ({ name, wert: '', einheit: '', bewertung: '' }));
+  M(`<h1>🌾 Rasen</h1>
+   <div class="karte"><label>Rasenfläche (m²)<input type="number" id="fl" min="1" value="${fl}" style="max-width:140px"></label>
+   ${rasen.flaecheHinweis ? `<p class="klein">${esc(rasen.flaecheHinweis)}</p>` : ''}</div>
+   <h2>Düngeplan ${rasen.planGueltigBis ? `<span class="klein">(gültig bis ${esc(rasen.planGueltigBis)})</span>` : ''}</h2>
+   <div class="karte">${(rasen.plan || []).map(e => { const k = key.slice(0, 4) + '-' + String(e.monat).padStart(2, '0') + '-' + e.produkt, fertig = !!(rasen.erledigt || {})[k];
+     return `<label class="aufgabe ${fertig ? 'fertig' : ''}" style="${e.monat === mon ? 'background:#eaf5e6;border-radius:8px' : ''}"><input type="checkbox" data-k="${esc(k)}" ${fertig ? 'checked' : ''}>
+     <span><b>${MONATE[e.monat - 1]}: ${esc(e.produkt)}</b><br><span class="klein">${e.menge} g/m² · insgesamt ${kg(e.menge, fl)} bei ${fl} m²</span></span></label>`; }).join('')}
+   ${(rasen.planHinweise || []).length ? `<ul class="klein">${rasen.planHinweise.map(h => `<li>${esc(h)}</li>`).join('')}</ul>` : ''}</div>
+   ${(rasen.widersprueche || []).length ? `<div class="karte warn"><h3>⚠️ Bitte prüfen</h3><ul>${rasen.widersprueche.map(h => `<li>${esc(h)}</li>`).join('')}</ul></div>` : ''}
+   <h2>Bodenanalyse</h2>
+   <div class="karte"><p class="klein">${esc(b.labor || '')}${b.datum ? ' · Analysedatum ' + new Date(b.datum).toLocaleDateString('de-DE') : ''}${b.auftrag ? ' · Auftrag ' + esc(b.auftrag) : ''}<br>${esc(b.bodenart || '')}</p>
+   <div class="grid">${werte.map((w, i) => `<div class="reihe"><label style="flex:2">${esc(w.name)}<input type="text" data-w="${i}" value="${esc(w.wert)}" placeholder="Wert"></label><label style="flex:1">Einheit<input type="text" data-e="${i}" value="${esc(w.einheit)}"></label></div>${w.bewertung ? `<div class="klein" style="margin-top:-6px">${w.klasse ? 'Klasse ' + esc(w.klasse) + ': ' : ''}${esc(w.bewertung)}</div>` : ''}`).join('')}</div>
+   <label>Analysedatum<input type="date" id="bd" value="${esc(b.datum || '')}"></label>
+   ${b.empfehlung ? `<p>${esc(b.empfehlung)}</p>` : ''}${b.naechste ? `<p class="klein">${esc(b.naechste)}</p>` : ''}
+   <button id="bsv">Bodenanalyse speichern</button> <span class="klein" id="bmsg"></span></div>
+   <h2>Rasenpflege</h2><div class="karte">${(rasen.regeln || []).map(r => `<p><b>${esc(r.titel)}</b><br>${esc(r.text)}</p>`).join('')}</div>
+   <p class="klein">${esc(rasen.quelle || '')}</p>`);
+  document.getElementById('fl').onchange = e => setDoc(rasenRef(), { flaeche: +e.target.value || 100 }, { merge: true });
+  document.querySelectorAll('.aufgabe input[data-k]').forEach(i => i.onchange = () => setDoc(rasenRef(), { erledigt: { [i.dataset.k]: i.checked } }, { merge: true }));
+  document.getElementById('bsv').onclick = async () => {
+    const neu = werte.map((w, i) => ({ ...w, wert: document.querySelector(`[data-w="${i}"]`).value.trim(), einheit: document.querySelector(`[data-e="${i}"]`).value.trim() }));
+    await setDoc(rasenRef(), { boden: { ...b, werte: neu, datum: document.getElementById('bd').value } }, { merge: true });
+    document.getElementById('bmsg').textContent = 'Gespeichert.';
+  };
+}
+
 // ---------- Einstellungen / Import ----------
 function einstellungen() {
   const c = cfg();
@@ -239,6 +301,8 @@ function einstellungen() {
   <div class="karte"><h3>Standort für Frostwarnung</h3><div class="reihe"><input type="text" id="ort" value="${esc(c.ort)}" style="max-width:200px"><input type="number" step="0.0001" id="lat" value="${c.lat}" style="max-width:120px"><input type="number" step="0.0001" id="lon" value="${c.lon}" style="max-width:120px"><button id="sv">Speichern</button></div></div>
   <div class="karte"><h3>Pflanzen importieren</h3><p class="klein">JSON-Datei mit deinen Pflanzen (aus der Gardify-Übernahme). Vorhandene Pflanzen mit gleichem Namen werden aktualisiert.</p><input type="file" accept=".json" id="imp1"></div>
   <div class="karte"><h3>Pflegehinweise importieren</h3><p class="klein">JSON-Datei mit Pflegehinweisen und Aufgaben je lateinischem Namen.</p><input type="file" accept=".json" id="imp2"></div>
+  <div class="karte"><h3>Beispielbilder importieren</h3><p class="klein">Datei bilder.json (freie Fotos von Wikimedia Commons mit Urheber und Lizenz). Eigene Fotos haben immer Vorrang.</p><input type="file" accept=".json" id="imp3"></div>
+  <div class="karte"><h3>Rasendaten importieren</h3><p class="klein">Datei rasen.json (Düngeplan, Bodenanalyse, Pflegeregeln).</p><input type="file" accept=".json" id="imp4"></div>
   <div class="karte"><h3>Datensicherung</h3><button class="sek" id="exp">Alle Daten als Datei speichern</button></div>
   <div class="karte"><button class="sek" id="out">Abmelden</button></div><p class="klein" id="msg"></p>`);
   document.getElementById('sv').onclick = () => { localStorage.setItem('garten-cfg', JSON.stringify({ ort: ort.value, lat: +lat.value, lon: +lon.value })); ladeWetter(); msg.textContent = 'Gespeichert.'; };
@@ -248,12 +312,20 @@ function einstellungen() {
   };
   document.getElementById('imp1').onchange = e => importDatei(e, 'pflanzen');
   document.getElementById('imp2').onchange = e => importDatei(e, 'pflege');
+  document.getElementById('imp3').onchange = e => importDatei(e, 'bilder');
+  document.getElementById('imp4').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try { const d = JSON.parse(await f.text()); const alt = rasen?.erledigt || {}; await setDoc(rasenRef(), { ...d, erledigt: alt, ...(rasen?.boden?.werte ? { boden: { ...d.boden, werte: rasen.boden.werte, datum: rasen.boden.datum || d.boden?.datum } } : {}) }); msg.textContent = 'Rasendaten importiert.'; }
+    catch (err) { msg.textContent = 'Import fehlgeschlagen: ' + err.message; }
+    e.target.value = '';
+  };
 }
 async function importDatei(e, art) {
   const f = e.target.files[0]; if (!f) return;
   const msg = document.getElementById('msg');
   try {
-    const daten = JSON.parse(await f.text());
+    let daten = JSON.parse(await f.text());
+    if (art === 'bilder' && !Array.isArray(daten)) daten = Object.entries(daten).filter(([, v]) => v).map(([name, v]) => ({ name, ...v }));
     if (!Array.isArray(daten)) throw new Error('Erwartet wird eine Liste.');
     let n = 0, batch = writeBatch(db), cnt = 0;
     for (const d of daten) {
@@ -261,6 +333,11 @@ async function importDatei(e, art) {
       if (art === 'pflanzen') {
         const id = d.id || slug(d.latin || d.name);
         p = [id, { name: d.name, latin: d.latin || '', count: d.count || 1, liste: d.liste || '', standort: d.standort || 'Beet', ...(d.standortAbgeleitet ? { standortAbgeleitet: true } : {}), ...(d.notiz ? { notiz: d.notiz } : {}) }];
+      } else if (art === 'bilder') {
+        const x = plants.find(q => norm(q.name) === norm(d.name)); if (!x) continue;
+        batch.set(doc(db, 'users', uid, 'plants', x.id), { beispielbild: { data: d.data, urheber: d.urheber, lizenz: d.lizenz, seite: d.seite, beispiel: !!d.beispiel } }, { merge: true }); n++; cnt++;
+        if (cnt >= 100) { await batch.commit(); batch = writeBatch(db); cnt = 0; }
+        continue;
       } else {
         const t = plants.filter(x => norm(x.latin) === norm(d.latin) || (d.name && norm(x.name) === norm(d.name)));
         if (!t.length) continue;
