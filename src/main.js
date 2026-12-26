@@ -165,6 +165,7 @@ function pflanze(id) {
     ${c.besonderheiten ? `<div class="karte">${esc(c.besonderheiten)}</div>` : ''}
     ${c.giftig ? `<div class="karte warn">☠️ ${esc(c.giftig)}</div>` : ''}
     <p class="klein">${esc(c.quelle || 'Quelle nicht angegeben')}${c.quelleUrl ? ` · <a href="${esc(c.quelleUrl)}" target="_blank" rel="noopener">Quelle</a>` : ''}${c.ki ? ' · KI-erstellt, bitte prüfen' : ''}${c.frostPruefung ? `<br>Frosthärte: ${esc(c.frostPruefung)}` : ''}</p>` : '<div class="karte leer">Noch keine Pflegehinweise. Sie werden über „Mehr → Pflegehinweise importieren“ ergänzt.</div>'}
+    ${infoHtml(c)}
     ${vermehrungHtml(c)}
     <h2>Aufgaben</h2><div class="karte">${(p.tasks || []).length ? p.tasks.map(a => `<div class="aufgabe ${(a.erledigt || {})[key] ? 'fertig' : ''}"><span><b>${esc(a.titel)}</b><br><span class="klein">${(a.monate || []).map(m => MONATE[m - 1].slice(0, 3)).join(', ') || 'jederzeit'}</span></span></div>`).join('') : '<div class="leer">Keine Aufgaben hinterlegt.</div>'}</div>
     ${p.notiz ? `<h2>Notizen</h2><div class="karte" style="white-space:pre-wrap">${esc(p.notiz)}</div>` : ''}
@@ -175,6 +176,15 @@ function pflanze(id) {
 function beispielHtml(p) {
   const b = p.beispielbild; if (!b?.data) return '';
   return `<div class="fotos karte"><img src="${b.data}" alt="Beispielbild"><p class="klein">${b.beispiel ? 'Beispielbild der Art (nicht diese Sorte)' : 'Beispielbild'} · Foto: ${esc(b.urheber)} · ${esc(b.lizenz)} · <a href="${esc(b.seite)}" target="_blank" rel="noopener">Wikimedia Commons</a><br>Ein eigenes Foto (📷) ersetzt das Beispielbild.</p></div>`;
+}
+function infoHtml(c) {
+  const i = c.info; if (!i) return '';
+  return `<h2>Steckbrief</h2><div class="karte">${i.beschreibung ? `<p>${esc(i.beschreibung)}</p>` : ''}
+    ${Object.entries(i.steckbrief || {}).map(([k, v]) => `<div class="klein"><b>${esc(k)}:</b> ${esc(v)}</div>`).join('')}</div>
+    ${i.pflegeDetails ? `<h2>Pflege im Detail</h2><div class="karte">${Object.entries(i.pflegeDetails).map(([k, v]) => `<p><b>${esc(k)}</b><br>${esc(v)}</p>`).join('')}</div>` : ''}
+    <div class="karte ${i.giftigkeit?.quelle ? 'warn' : ''}"><b>☠️ Giftigkeit (Mensch und Haustiere):</b> ${esc(i.giftigkeit?.text || 'nicht geprüft')}${i.giftigkeit?.quelle ? ` <span class="klein">· Quelle: ${esc(i.giftigkeit.quelle)}</span>` : ''}</div>
+    ${i.infoUrl ? `<p><a class="btn sek" href="${esc(i.infoUrl)}" target="_blank" rel="noopener">Ausführliche Infos: ${esc(i.infoTitel || 'Wikipedia')} ↗</a></p>` : ''}
+    <p class="klein">${esc(i.quelle || '')}</p>`;
 }
 function vermehrungHtml(c) {
   const v = c.vermehrung; if (!v) return '';
