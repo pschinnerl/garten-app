@@ -182,7 +182,7 @@ function infoHtml(c) {
   return `<h2>Steckbrief</h2><div class="karte">${i.beschreibung ? `<p>${esc(i.beschreibung)}</p>` : ''}
     ${Object.entries(i.steckbrief || {}).map(([k, v]) => `<div class="klein"><b>${esc(k)}:</b> ${esc(v)}</div>`).join('')}</div>
     ${i.pflegeDetails ? `<h2>Pflege im Detail</h2><div class="karte">${Object.entries(i.pflegeDetails).map(([k, v]) => `<p><b>${esc(k)}</b><br>${esc(v)}</p>`).join('')}</div>` : ''}
-    <div class="karte ${/(?<!un)giftig für/.test(i.giftigkeit?.text || '') || /giftig\b/.test((i.giftigkeit?.text || '').replace(/ungiftig/g, '')) ? 'warn' : ''}"><b>☠️ Giftigkeit (Mensch und Haustiere):</b> ${esc(i.giftigkeit?.text || 'nicht geprüft')}${i.giftigkeit?.quelle ? ` <span class="klein">· Quelle: ${i.giftigkeit.url ? `<a href="${esc(i.giftigkeit.url)}" target="_blank" rel="noopener">${esc(i.giftigkeit.quelle)}</a>` : esc(i.giftigkeit.quelle)}</span>` : ''}</div>
+    <div class="karte ${/(?<!un)giftig für/.test(i.giftigkeit?.text || '') || /giftig\b/.test((i.giftigkeit?.text || '').replace(/ungiftig/g, '')) ? 'warn' : ''}"><b>☠️ Giftigkeit (Mensch und Haustiere):</b> ${esc(i.giftigkeit?.text || 'nicht geprüft')}${i.giftigkeit?.quelle ? ` <span class="klein">· Quelle: ${i.giftigkeit.url ? `<a href="${esc(i.giftigkeit.url)}" target="_blank" rel="noopener">${esc(i.giftigkeit.quelle)}</a>` : esc(i.giftigkeit.quelle)}${i.giftigkeit.url2 ? ` · <a href="${esc(i.giftigkeit.url2)}" target="_blank" rel="noopener">Wikipedia</a>` : ''}</span>` : ''}</div>
     ${i.infoUrl ? `<p><a class="btn sek" href="${esc(i.infoUrl)}" target="_blank" rel="noopener">Ausführliche Infos: ${esc(i.infoTitel || 'Wikipedia')} ↗</a></p>` : ''}
     <p class="klein">${esc(i.quelle || '')}</p>`;
 }
@@ -332,8 +332,8 @@ async function importDatei(e) {
   const msg = document.getElementById('msg');
   try {
     const roh = JSON.parse(await f.text());
-    const bekannt = ['pflanzen', 'pflege', 'bilder', 'rasen'].some(k => k in roh);
-    const d = !Array.isArray(roh) && !bekannt ? { bilder: roh } : Array.isArray(roh) ? { [roh[0]?.care || roh[0]?.tasks ? 'pflege' : roh[0]?.data ? 'bilder' : 'pflanzen']: roh } : roh;
+    const bekannt = ['pflanzen', 'pflege', 'bilder', 'rasen', 'wiki'].some(k => k in roh);
+    const d = !Array.isArray(roh) && !bekannt ? (Object.values(roh).find(v => v)?.data ? { bilder: roh } : { wiki: roh }) : Array.isArray(roh) ? { [roh[0]?.care || roh[0]?.tasks ? 'pflege' : roh[0]?.data ? 'bilder' : 'pflanzen']: roh } : roh;
     const bilder = Array.isArray(d.bilder) ? d.bilder : Object.entries(d.bilder || {}).filter(([, v]) => v).map(([name, v]) => ({ name, ...v }));
     const pl = [...plants];
     let batch = writeBatch(db), cnt = 0; const z = { neu: 0, pflege: 0, bilder: 0 };
@@ -352,6 +352,11 @@ async function importDatei(e) {
         await send(doc(db, 'users', uid, 'plants', t.id), { care: x.care || {}, tasks }, 400); z.pflege++;
       }
     }
+    for (const [name, w] of Object.entries(d.wiki || {})) {
+      if (!w?.url) continue;
+      const t = pl.find(q => norm(q.name) === norm(name)); if (!t) continue;
+      await send(doc(db, 'users', uid, 'plants', t.id), { care: { info: { infoUrl: w.url, infoTitel: 'Wikipedia: ' + w.titel } } }); z.wiki = (z.wiki || 0) + 1;
+    }
     for (const b of bilder) {
       const t = pl.find(q => norm(q.name) === norm(b.name)); if (!t) continue;
       await send(doc(db, 'users', uid, 'plants', t.id), { beispielbild: { data: b.data, urheber: b.urheber, lizenz: b.lizenz, seite: b.seite, beispiel: !!b.beispiel } }); z.bilder++;
@@ -361,7 +366,7 @@ async function importDatei(e) {
       const a = rasen || {};
       await setDoc(rasenRef(), { ...d.rasen, erledigt: a.erledigt || {}, ...(a.flaechen ? { flaechen: a.flaechen } : {}), ...(a.boden?.werte ? { boden: { ...d.rasen.boden, werte: a.boden.werte, datum: a.boden.datum || d.rasen.boden?.datum, flaecheId: a.boden.flaecheId || '' } } : {}) });
     }
-    msg.textContent = `Fertig: ${z.neu} neue Pflanzen, ${z.pflege} Pflegehinweise, ${z.bilder} Bilder${d.rasen ? ', Rasendaten' : ''}.`;
+    msg.textContent = `Fertig: ${z.neu} neue Pflanzen, ${z.pflege} Pflegehinweise, ${z.bilder} Bilder${z.wiki ? ', ' + z.wiki + ' Wikipedia-Links' : ''}${d.rasen ? ', Rasendaten' : ''}.`;
   } catch (err) { msg.textContent = 'Import fehlgeschlagen: ' + err.message; }
   e.target.value = '';
 }
