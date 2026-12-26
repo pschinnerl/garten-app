@@ -315,7 +315,8 @@ async function importDatei(e) {
   const msg = document.getElementById('msg');
   try {
     const roh = JSON.parse(await f.text());
-    const d = Array.isArray(roh) ? { [roh[0]?.care || roh[0]?.tasks ? 'pflege' : roh[0]?.data ? 'bilder' : 'pflanzen']: roh } : roh;
+    const bekannt = ['pflanzen', 'pflege', 'bilder', 'rasen'].some(k => k in roh);
+    const d = !Array.isArray(roh) && !bekannt ? { bilder: roh } : Array.isArray(roh) ? { [roh[0]?.care || roh[0]?.tasks ? 'pflege' : roh[0]?.data ? 'bilder' : 'pflanzen']: roh } : roh;
     const bilder = Array.isArray(d.bilder) ? d.bilder : Object.entries(d.bilder || {}).filter(([, v]) => v).map(([name, v]) => ({ name, ...v }));
     const pl = [...plants];
     let batch = writeBatch(db), cnt = 0; const z = { neu: 0, pflege: 0, bilder: 0 };
