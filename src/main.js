@@ -151,12 +151,13 @@ function pflanze(id) {
   const feld = (t, v) => v ? `<div><small>${t}</small>${esc(v)}</div>` : '';
   const key = monatKey();
   M(`<p><a href="#/garten">← Garten</a></p>
-    <h1>${esc(p.name)}</h1><div class="klein"><i>${esc(p.latin)}</i> · ${p.count || 1} Stück · ${esc(p.liste || 'ohne Liste')} · ${STANDORT_ICON[p.standort] || ''} ${esc(p.standort || '')}</div>
+    <h1>${esc(p.name)}</h1><div class="klein"><i>${esc(p.latin)}</i> · ${p.count || 1} Stück · ${esc(p.liste || 'ohne Liste')} · ${STANDORT_ICON[p.standort] || ''} ${esc(p.standort || '')}${p.standortAbgeleitet ? ' (aus Liste abgeleitet)' : ''}</div>
     ${p.fotos?.length ? `<div class="fotos karte">${p.fotos.map(f => `<img src="${f}" alt="">`).join('')}</div>` : ''}
     <h2>Pflege auf einen Blick</h2>
     ${Object.keys(c).length ? `<div class="pflege">${feld('☀️ Licht', c.licht)}${feld('💧 Wasser', c.wasser)}${feld('✂️ Schnitt', c.schnitt)}${feld('🌿 Düngung', c.duengung)}${feld('❄️ Frosthärte', typeof c.frosthaerte === 'number' ? `bis ${c.frosthaerte} °C` : '')}${feld('🏠 Überwinterung', c.ueberwinterung)}</div>
     ${c.besonderheiten ? `<div class="karte">${esc(c.besonderheiten)}</div>` : ''}
-    <p class="klein">${esc(c.quelle || 'Quelle nicht angegeben')}${c.ki ? ' · KI-erstellt, bitte prüfen' : ''}</p>` : '<div class="karte leer">Noch keine Pflegehinweise. Sie werden über „Mehr → Pflegehinweise importieren“ ergänzt.</div>'}
+    ${c.giftig ? `<div class="karte warn">☠️ ${esc(c.giftig)}</div>` : ''}
+    <p class="klein">${esc(c.quelle || 'Quelle nicht angegeben')}${c.quelleUrl ? ` · <a href="${esc(c.quelleUrl)}" target="_blank" rel="noopener">Quelle</a>` : ''}${c.ki ? ' · KI-erstellt, bitte prüfen' : ''}${c.frostPruefung ? `<br>Frosthärte: ${esc(c.frostPruefung)}` : ''}</p>` : '<div class="karte leer">Noch keine Pflegehinweise. Sie werden über „Mehr → Pflegehinweise importieren“ ergänzt.</div>'}
     <h2>Aufgaben</h2><div class="karte">${(p.tasks || []).length ? p.tasks.map(a => `<div class="aufgabe ${(a.erledigt || {})[key] ? 'fertig' : ''}"><span><b>${esc(a.titel)}</b><br><span class="klein">${(a.monate || []).map(m => MONATE[m - 1].slice(0, 3)).join(', ') || 'jederzeit'}</span></span></div>`).join('') : '<div class="leer">Keine Aufgaben hinterlegt.</div>'}</div>
     ${p.notiz ? `<h2>Notizen</h2><div class="karte" style="white-space:pre-wrap">${esc(p.notiz)}</div>` : ''}
     <div class="reihe" style="margin-top:14px"><a class="btn sek" href="#/neu/${p.id}" id="bearb">Bearbeiten</a><label class="btn sek">📷 Foto<input type="file" accept="image/*" id="foto" hidden></label></div>`);
@@ -259,7 +260,7 @@ async function importDatei(e, art) {
       let p;
       if (art === 'pflanzen') {
         const id = d.id || slug(d.latin || d.name);
-        p = [id, { name: d.name, latin: d.latin || '', count: d.count || 1, liste: d.liste || '', standort: d.standort || 'Beet', ...(d.notiz ? { notiz: d.notiz } : {}) }];
+        p = [id, { name: d.name, latin: d.latin || '', count: d.count || 1, liste: d.liste || '', standort: d.standort || 'Beet', ...(d.standortAbgeleitet ? { standortAbgeleitet: true } : {}), ...(d.notiz ? { notiz: d.notiz } : {}) }];
       } else {
         const t = plants.filter(x => norm(x.latin) === norm(d.latin) || (d.name && norm(x.name) === norm(d.name)));
         if (!t.length) continue;
