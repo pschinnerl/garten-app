@@ -255,10 +255,13 @@ function suche() {
 // ---------- Rasen ----------
 const rasenRef = () => doc(db, 'users', uid, 'rasen', 'daten');
 const kg = (gProQm, flaeche) => { const v = gProQm * flaeche / 1000; return (v >= 10 ? v.toFixed(0) : v.toFixed(1)).replace('.', ',') + ' kg'; };
+const flaechenListe = () => (rasen?.flaechen?.length ? rasen.flaechen : [{ id: 'gesamt', name: 'Rasen', m2: rasen?.flaeche || 100 }]);
 function rasenStartKarte(key, mon) {
-  const eintrag = (rasen?.plan || []).filter(e => e.monat === mon && !(rasen.erledigt || {})[key + '-' + e.produkt]);
-  if (!eintrag.length) return '';
-  return `<div class="karte"><h3>🌾 Rasen diesen Monat</h3>${eintrag.map(e => `<p>${esc(e.produkt)}: ${e.menge} g/m² (${kg(e.menge, rasen.flaeche || 100)} bei ${rasen.flaeche || 100} m²)</p>`).join('')}<a href="#/rasen">Zum Düngeplan</a></div>`;
+  const zeilen = [];
+  for (const e of (rasen?.plan || []).filter(x => x.monat === mon))
+    for (const fl of flaechenListe()) if (!(rasen.erledigt || {})[`${key}-${e.produkt}@${fl.id}`]) zeilen.push(`${esc(e.produkt)} – ${esc(fl.name)}: ${e.menge} g/m² (${kg(e.menge, fl.m2)} bei ${fl.m2} m²)`);
+  if (!zeilen.length) return '';
+  return `<div class="karte"><h3>🌾 Rasen diesen Monat</h3>${zeilen.map(z => `<p>${z}</p>`).join('')}<a href="#/rasen">Zum Düngeplan</a></div>`;
 }
 const STD_WERTE = ['pH-Wert', 'Phosphor (P2O5)', 'Kalium (K2O)', 'Magnesium (Mg)', 'Kalk (CaCO3)', 'Humus', 'Stickstoff'];
 function rasenSeite() {
@@ -266,30 +269,34 @@ function rasenSeite() {
   if (!rasen) {
     return M(`<h1>🌾 Rasen</h1><div class="karte leer">Noch keine Rasendaten. Unter <a href="#/einstellungen">Mehr</a> kannst du die Datei <b>rasen.json</b> importieren (Düngeplan und Bodenanalyse).</div>`);
   }
-  const fl = rasen.flaeche || 100, b = rasen.boden || {};
+  const fls = flaechenListe(), b = rasen.boden || {};
   const werte = b.werte?.length ? b.werte : STD_WERTE.map(name => ({ name, wert: '', einheit: '', bewertung: '' }));
   M(`<h1>🌾 Rasen</h1>
-   <div class="karte"><label>Rasenfläche (m²)<input type="number" id="fl" min="1" value="${fl}" style="max-width:140px"></label>
+   <div class="karte"><h3>Rasenflächen</h3>${fls.map((x, i) => `<div class="reihe"><input type="text" data-fn="${i}" value="${esc(x.name)}"><input type="number" min="1" data-fm="${i}" value="${x.m2}" style="max-width:90px"><span class="klein">m²</span><button class="sek" data-fd="${i}" ${fls.length < 2 ? 'disabled' : ''}>✕</button></div>`).join('')}
+   <div class="reihe" style="margin-top:8px"><button class="sek" id="fadd">＋ Fläche</button><button id="fsv">Flächen speichern</button><span class="klein">Summe ${fls.reduce((t, x) => t + (+x.m2 || 0), 0)} m²</span></div>
    ${rasen.flaecheHinweis ? `<p class="klein">${esc(rasen.flaecheHinweis)}</p>` : ''}</div>
-   <h2>Düngeplan ${rasen.planGueltigBis ? `<span class="klein">(gültig bis ${esc(rasen.planGueltigBis)})</span>` : ''}</h2>
-   <div class="karte">${(rasen.plan || []).map(e => { const k = key.slice(0, 4) + '-' + String(e.monat).padStart(2, '0') + '-' + e.produkt, fertig = !!(rasen.erledigt || {})[k];
-     return `<label class="aufgabe ${fertig ? 'fertig' : ''}" style="${e.monat === mon ? 'background:#eaf5e6;border-radius:8px' : ''}"><input type="checkbox" data-k="${esc(k)}" ${fertig ? 'checked' : ''}>
-     <span><b>${MONATE[e.monat - 1]}: ${esc(e.produkt)}</b><br><span class="klein">${e.menge} g/m² · insgesamt ${kg(e.menge, fl)} bei ${fl} m²</span></span></label>`; }).join('')}
-   ${(rasen.planHinweise || []).length ? `<ul class="klein">${rasen.planHinweise.map(h => `<li>${esc(h)}</li>`).join('')}</ul>` : ''}</div>
+   <h2>Düngeplan ${rasen.planGueltigBis ? `<span class="klein">(gültig bis ${esc(rasen.planGueltigBis)}, Mengen je Fläche umgerechnet)</span>` : ''}</h2>
+   ${(rasen.plan || []).map(e => `<div class="karte" style="${e.monat === mon ? 'border:2px solid #7bb36a' : ''}"><b>${MONATE[e.monat - 1]}: ${esc(e.produkt)}</b> <span class="klein">(${e.menge} g/m²)</span>
+     ${fls.map(fl => { const k = `${key.slice(0, 4)}-${String(e.monat).padStart(2, '0')}-${e.produkt}@${fl.id}`, fertig = !!(rasen.erledigt || {})[k];
+       return `<label class="aufgabe ${fertig ? 'fertig' : ''}"><input type="checkbox" data-k="${esc(k)}" ${fertig ? 'checked' : ''}><span><b>${esc(fl.name)}</b>: ${kg(e.menge, fl.m2)} <span class="klein">bei ${fl.m2} m²</span></span></label>`; }).join('')}</div>`).join('')}
+   ${(rasen.planHinweise || []).length ? `<div class="karte"><ul class="klein">${rasen.planHinweise.map(h => `<li>${esc(h)}</li>`).join('')}</ul></div>` : ''}
    ${(rasen.widersprueche || []).length ? `<div class="karte warn"><h3>⚠️ Bitte prüfen</h3><ul>${rasen.widersprueche.map(h => `<li>${esc(h)}</li>`).join('')}</ul></div>` : ''}
    <h2>Bodenanalyse</h2>
-   <div class="karte"><p class="klein">${esc(b.labor || '')}${b.datum ? ' · Analysedatum ' + new Date(b.datum).toLocaleDateString('de-DE') : ''}${b.auftrag ? ' · Auftrag ' + esc(b.auftrag) : ''}<br>${esc(b.bodenart || '')}</p>
+   <div class="karte"><p class="klein">gemessen auf: <select id="bfl"><option value="">Fläche unbekannt</option>${fls.map(x => `<option value="${esc(x.id)}" ${b.flaecheId === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>${b.flaecheId ? '' : ' (' + esc(b.flaecheHinweis || 'nicht dokumentiert') + ')'}<br>${esc(b.labor || '')}${b.datum ? ' · Analysedatum ' + new Date(b.datum).toLocaleDateString('de-DE') : ''}${b.auftrag ? ' · Auftrag ' + esc(b.auftrag) : ''}<br>${esc(b.bodenart || '')}</p>
    <div class="grid">${werte.map((w, i) => `<div class="reihe"><label style="flex:2">${esc(w.name)}<input type="text" data-w="${i}" value="${esc(w.wert)}" placeholder="Wert"></label><label style="flex:1">Einheit<input type="text" data-e="${i}" value="${esc(w.einheit)}"></label></div>${w.bewertung ? `<div class="klein" style="margin-top:-6px">${w.klasse ? 'Klasse ' + esc(w.klasse) + ': ' : ''}${esc(w.bewertung)}</div>` : ''}`).join('')}</div>
    <label>Analysedatum<input type="date" id="bd" value="${esc(b.datum || '')}"></label>
    ${b.empfehlung ? `<p>${esc(b.empfehlung)}</p>` : ''}${b.naechste ? `<p class="klein">${esc(b.naechste)}</p>` : ''}
    <button id="bsv">Bodenanalyse speichern</button> <span class="klein" id="bmsg"></span></div>
    <h2>Rasenpflege</h2><div class="karte">${(rasen.regeln || []).map(r => `<p><b>${esc(r.titel)}</b><br>${esc(r.text)}</p>`).join('')}</div>
    <p class="klein">${esc(rasen.quelle || '')}</p>`);
-  document.getElementById('fl').onchange = e => setDoc(rasenRef(), { flaeche: +e.target.value || 100 }, { merge: true });
+  const lies = () => fls.map((x, i) => ({ ...x, name: document.querySelector(`[data-fn="${i}"]`).value.trim() || x.name, m2: +document.querySelector(`[data-fm="${i}"]`).value || x.m2 }));
+  document.getElementById('fsv').onclick = () => setDoc(rasenRef(), { flaechen: lies() }, { merge: true });
+  document.getElementById('fadd').onclick = () => setDoc(rasenRef(), { flaechen: [...lies(), { id: 'f' + Date.now().toString(36), name: 'Neue Fläche', m2: 50 }] }, { merge: true });
+  document.querySelectorAll('[data-fd]').forEach(bt => bt.onclick = () => confirm('Fläche entfernen?') && setDoc(rasenRef(), { flaechen: lies().filter((_, i) => i !== +bt.dataset.fd) }, { merge: true }));
   document.querySelectorAll('.aufgabe input[data-k]').forEach(i => i.onchange = () => setDoc(rasenRef(), { erledigt: { [i.dataset.k]: i.checked } }, { merge: true }));
   document.getElementById('bsv').onclick = async () => {
     const neu = werte.map((w, i) => ({ ...w, wert: document.querySelector(`[data-w="${i}"]`).value.trim(), einheit: document.querySelector(`[data-e="${i}"]`).value.trim() }));
-    await setDoc(rasenRef(), { boden: { ...b, werte: neu, datum: document.getElementById('bd').value } }, { merge: true });
+    await setDoc(rasenRef(), { boden: { ...b, werte: neu, datum: document.getElementById('bd').value, flaecheId: document.getElementById('bfl').value } }, { merge: true });
     document.getElementById('bmsg').textContent = 'Gespeichert.';
   };
 }
@@ -342,7 +349,7 @@ async function importDatei(e) {
     await batch.commit();
     if (d.rasen) {
       const a = rasen || {};
-      await setDoc(rasenRef(), { ...d.rasen, erledigt: a.erledigt || {}, ...(a.flaeche ? { flaeche: a.flaeche } : {}), ...(a.boden?.werte ? { boden: { ...d.rasen.boden, werte: a.boden.werte, datum: a.boden.datum || d.rasen.boden?.datum } } : {}) });
+      await setDoc(rasenRef(), { ...d.rasen, erledigt: a.erledigt || {}, ...(a.flaechen ? { flaechen: a.flaechen } : {}), ...(a.boden?.werte ? { boden: { ...d.rasen.boden, werte: a.boden.werte, datum: a.boden.datum || d.rasen.boden?.datum, flaecheId: a.boden.flaecheId || '' } } : {}) });
     }
     msg.textContent = `Fertig: ${z.neu} neue Pflanzen, ${z.pflege} Pflegehinweise, ${z.bilder} Bilder${d.rasen ? ', Rasendaten' : ''}.`;
   } catch (err) { msg.textContent = 'Import fehlgeschlagen: ' + err.message; }
