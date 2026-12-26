@@ -194,7 +194,7 @@ function pflanze(id) {
     ${p.horstmann?.url ? `<p><a class="btn sek" href="${esc(p.horstmann.url)}" target="_blank" rel="noopener">Bei Horstmann ansehen ↗</a>${p.horstmann.aehnlich ? ' <span class="klein">ähnliche Sorte/Art, nicht exakt dieselbe</span>' : ''}</p>` : ''}
     ${vermehrungHtml(c)}
     <h2>Aufgaben</h2><div class="karte">${(p.tasks || []).length ? p.tasks.map(a => `<div class="aufgabe ${(a.erledigt || {})[key] ? 'fertig' : ''}"><span><b>${esc(a.titel)}</b><br><span class="klein">${(a.monate || []).map(m => MONATE[m - 1].slice(0, 3)).join(', ') || 'jederzeit'}</span></span></div>`).join('') : '<div class="leer">Keine Aufgaben hinterlegt.</div>'}</div>
-    ${(p.kaufdatum || p.pflanzdatum) ? `<h2>Kauf und Pflanzung</h2><div class="karte">${p.kaufdatum ? `Gekauft: <b>${datDe(p.kaufdatum)}</b>` : ''}${p.kaufdatum && p.pflanzdatum ? '<br>' : ''}${p.pflanzdatum ? `Gepflanzt: <b>${datDe(p.pflanzdatum)}</b>` : ''}</div>` : ''}
+    ${p.pflanzdatum ? `<h2>Gekauft / gepflanzt</h2><div class="karte"><b>${datDe(p.pflanzdatum)}</b></div>` : ''}
     ${p.notiz ? `<h2>Notizen</h2><div class="karte" style="white-space:pre-wrap">${esc(p.notiz)}</div>` : ''}
     <div class="reihe" style="margin-top:14px"><a class="btn sek" href="#/neu/${p.id}" id="bearb">Bearbeiten</a><label class="btn sek">📷 Foto<input type="file" accept="image/*" id="foto" hidden></label></div>`);
   document.getElementById('bearb').onclick = e => { e.preventDefault(); formular(p); };
@@ -233,7 +233,7 @@ async function fotoHinzu(p, file) {
 }
 
 // ---------- Formular ----------
-const datDe = d => (d || '').split('-').reverse().join('.');
+const datDe = d => { const t = String(d || '').split('-'); return t.length === 2 ? `${t[1]}/${t[0]}` : t.reverse().join('.'); };
 function formular(p) {
   const x = p || { name: '', latin: '', count: 1, liste: '', standort: 'Beet', notiz: '' };
   const listen = [...new Set(plants.map(q => q.liste).filter(Boolean))];
@@ -245,13 +245,12 @@ function formular(p) {
     <div class="reihe"><label>Anzahl<input type="number" id="c" min="1" value="${x.count || 1}"></label>
     <label>Standort<select id="s">${['Beet', 'Topf', 'Zimmer'].map(o => `<option ${o === x.standort ? 'selected' : ''}>${o}</option>`).join('')}</select></label></div>
     <label>Liste<input type="text" id="li" list="ll" value="${esc(x.liste)}"><datalist id="ll">${listen.map(l => `<option value="${esc(l)}">`).join('')}</datalist></label>
-    <div class="reihe"><label>Kaufdatum<input type="date" id="kd" value="${esc(x.kaufdatum || '')}"></label>
-    <label>Pflanzdatum<input type="date" id="pd" value="${esc(x.pflanzdatum || '')}"></label></div>
+    <label>Gekauft / gepflanzt (Monat und Jahr)<input type="month" id="pd" value="${esc((x.pflanzdatum || '').slice(0, 7))}"></label>
     <label>Notiz<textarea id="no">${esc(x.notiz)}</textarea></label>
     <div class="reihe"><button>Speichern</button>${p ? '<button type="button" class="rot" id="del">Löschen</button>' : ''}</div></form>`);
   document.getElementById('f').onsubmit = async e => {
     e.preventDefault();
-    const data = { name: n.value.trim(), latin: l.value.trim(), count: +c.value || 1, standort: s.value, liste: li.value.trim(), notiz: no.value.trim(), kaufdatum: kd.value || '', pflanzdatum: pd.value || '' };
+    const data = { name: n.value.trim(), latin: l.value.trim(), count: +c.value || 1, standort: s.value, liste: li.value.trim(), notiz: no.value.trim(), pflanzdatum: pd.value || '' };
     const id = p ? p.id : slug(data.latin || data.name) + '-' + Date.now().toString(36);
     await setDoc(doc(db, 'users', uid, 'plants', id), data, { merge: true });
     location.hash = '#/pflanze/' + id;
@@ -387,7 +386,7 @@ async function importDatei(e) {
   const msg = msgObj;
   try {
     const roh = JSON.parse(await f.text());
-    const bekannt = ['pflanzen', 'pflege', 'bilder', 'rasen', 'wiki', 'umbenennen', 'horstmann', 'verschieben', 'notizAnhaengen'].some(k => k in roh);
+    const bekannt = ['pflanzen', 'pflege', 'bilder', 'rasen', 'wiki', 'umbenennen', 'horstmann', 'verschieben', 'notizAnhaengen', 'pflanzdatum'].some(k => k in roh);
     const d = !Array.isArray(roh) && !bekannt ? (Object.values(roh).find(v => v)?.data ? { bilder: roh } : { wiki: roh }) : Array.isArray(roh) ? { [roh[0]?.care || roh[0]?.tasks ? 'pflege' : roh[0]?.data ? 'bilder' : 'pflanzen']: roh } : roh;
     const bilder = Array.isArray(d.bilder) ? d.bilder : Object.entries(d.bilder || {}).filter(([, v]) => v).map(([name, v]) => ({ name, ...v }));
     const pl = [...plants];
@@ -395,6 +394,10 @@ async function importDatei(e) {
     const send = async (ref, data, force) => { batch.set(ref, data, { merge: true }); if (++cnt >= (force || 100)) { await batch.commit(); batch = writeBatch(db); cnt = 0; } };
     const passt = (q, name) => norm(q.name) === norm(name) || (q.fruehereNamen || []).some(n => norm(n) === norm(name));
     const finde = x => pl.find(q => passt(q, x.name));
+    for (const v of d.pflanzdatum || []) {
+      const q = pl.find(r => passt(r, v.name)); if (!q || q.pflanzdatum) continue;
+      q.pflanzdatum = v.datum; await send(doc(db, 'users', uid, 'plants', q.id), { pflanzdatum: v.datum }); z.datum = (z.datum || 0) + 1;
+    }
     // Umbenennungen (Sorte korrigiert): Name und lateinischen Namen ändern, alles andere (Fotos, Notizen, Haken) bleibt
     for (const u of d.umbenennen || []) {
       const q = pl.find(r => norm(r.name) === norm(u.alt)); if (!q) continue;
@@ -444,7 +447,7 @@ async function importDatei(e) {
       const a = rasen || {};
       await setDoc(rasenRef(), { ...d.rasen, erledigt: a.erledigt || {}, ...(a.flaechen ? { flaechen: a.flaechen } : {}), ...(a.boden?.werte ? { boden: { ...d.rasen.boden, werte: a.boden.werte, datum: a.boden.datum || d.rasen.boden?.datum, flaecheId: a.boden.flaecheId || '' } } : {}) });
     }
-    msg.textContent = `Fertig: ${z.neu} neue Pflanzen${z.umbenannt ? ', ' + z.umbenannt + ' umbenannt' : ''}${z.verschoben ? ', ' + z.verschoben + ' verschoben' : ''}${z.notizen ? ', ' + z.notizen + ' Notizen ergänzt' : ''}, ${z.pflege} Pflegehinweise, ${z.bilder} Bilder${z.wiki ? ', ' + z.wiki + ' Wikipedia-Links' : ''}${z.horstmann ? ', ' + z.horstmann + ' Horstmann-Links' : ''}${d.rasen ? ', Rasendaten' : ''}.`;
+    msg.textContent = `Fertig: ${z.neu} neue Pflanzen${z.umbenannt ? ', ' + z.umbenannt + ' umbenannt' : ''}${z.verschoben ? ', ' + z.verschoben + ' verschoben' : ''}${z.notizen ? ', ' + z.notizen + ' Notizen ergänzt' : ''}${z.datum ? ', ' + z.datum + ' Pflanzdaten' : ''}, ${z.pflege} Pflegehinweise, ${z.bilder} Bilder${z.wiki ? ', ' + z.wiki + ' Wikipedia-Links' : ''}${z.horstmann ? ', ' + z.horstmann + ' Horstmann-Links' : ''}${d.rasen ? ', Rasendaten' : ''}.`;
   } catch (err) { msg.textContent = 'Import fehlgeschlagen: ' + err.message; }
   e.target.value = '';
 }
