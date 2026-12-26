@@ -332,13 +332,21 @@ async function importDatei(e) {
   const msg = document.getElementById('msg');
   try {
     const roh = JSON.parse(await f.text());
-    const bekannt = ['pflanzen', 'pflege', 'bilder', 'rasen', 'wiki'].some(k => k in roh);
+    const bekannt = ['pflanzen', 'pflege', 'bilder', 'rasen', 'wiki', 'umbenennen'].some(k => k in roh);
     const d = !Array.isArray(roh) && !bekannt ? (Object.values(roh).find(v => v)?.data ? { bilder: roh } : { wiki: roh }) : Array.isArray(roh) ? { [roh[0]?.care || roh[0]?.tasks ? 'pflege' : roh[0]?.data ? 'bilder' : 'pflanzen']: roh } : roh;
     const bilder = Array.isArray(d.bilder) ? d.bilder : Object.entries(d.bilder || {}).filter(([, v]) => v).map(([name, v]) => ({ name, ...v }));
     const pl = [...plants];
     let batch = writeBatch(db), cnt = 0; const z = { neu: 0, pflege: 0, bilder: 0 };
     const send = async (ref, data, force) => { batch.set(ref, data, { merge: true }); if (++cnt >= (force || 100)) { await batch.commit(); batch = writeBatch(db); cnt = 0; } };
-    const finde = x => pl.find(q => norm(q.name) === norm(x.name) || (x.latin && norm(q.latin) === norm(x.latin) && norm(q.name) === norm(x.name)));
+    const passt = (q, name) => norm(q.name) === norm(name) || (q.fruehereNamen || []).some(n => norm(n) === norm(name));
+    const finde = x => pl.find(q => passt(q, x.name));
+    // Umbenennungen (Sorte korrigiert): Name und lateinischen Namen ändern, alles andere (Fotos, Notizen, Haken) bleibt
+    for (const u of d.umbenennen || []) {
+      const q = pl.find(r => norm(r.name) === norm(u.alt)); if (!q) continue;
+      const frueher = [...new Set([...(q.fruehereNamen || []), q.name])];
+      await send(doc(db, 'users', uid, 'plants', q.id), { name: u.neu, ...(u.latin ? { latin: u.latin } : {}), fruehereNamen: frueher });
+      Object.assign(q, { name: u.neu, latin: u.latin || q.latin, fruehereNamen: frueher }); z.umbenannt = (z.umbenannt || 0) + 1;
+    }
     for (const x of d.pflanzen || []) {
       if (finde(x)) continue;   // vorhandene Pflanzen bleiben unverändert (eigene Eingaben)
       const nid = x.id || slug(x.latin || x.name); pl.push({ id: nid, name: x.name, latin: x.latin || '', tasks: [] });
@@ -346,7 +354,7 @@ async function importDatei(e) {
     }
     await batch.commit(); batch = writeBatch(db); cnt = 0;
     for (const x of d.pflege || []) {
-      for (const t of pl.filter(q => norm(q.latin) === norm(x.latin) || (x.name && norm(q.name) === norm(x.name)))) {
+      for (const t of pl.filter(q => norm(q.latin) === norm(x.latin) || (x.name && passt(q, x.name)))) {
         const alt = new Map((t.tasks || []).map(a => [a.id, a]));
         const tasks = (x.tasks || []).map((a, i) => ({ id: a.id || 't' + i, titel: a.titel, monate: a.monate || [], erledigt: alt.get(a.id || 't' + i)?.erledigt || {} }));
         await send(doc(db, 'users', uid, 'plants', t.id), { care: x.care || {}, tasks }, 400); z.pflege++;
@@ -354,11 +362,11 @@ async function importDatei(e) {
     }
     for (const [name, w] of Object.entries(d.wiki || {})) {
       if (!w?.url) continue;
-      const t = pl.find(q => norm(q.name) === norm(name)); if (!t) continue;
+      const t = pl.find(q => passt(q, name)); if (!t) continue;
       await send(doc(db, 'users', uid, 'plants', t.id), { care: { info: { infoUrl: w.url, infoTitel: 'Wikipedia: ' + w.titel } } }); z.wiki = (z.wiki || 0) + 1;
     }
     for (const b of bilder) {
-      const t = pl.find(q => norm(q.name) === norm(b.name)); if (!t) continue;
+      const t = pl.find(q => passt(q, b.name)); if (!t) continue;
       await send(doc(db, 'users', uid, 'plants', t.id), { beispielbild: { data: b.data, urheber: b.urheber, lizenz: b.lizenz, seite: b.seite, beispiel: !!b.beispiel } }); z.bilder++;
     }
     await batch.commit();
@@ -366,7 +374,7 @@ async function importDatei(e) {
       const a = rasen || {};
       await setDoc(rasenRef(), { ...d.rasen, erledigt: a.erledigt || {}, ...(a.flaechen ? { flaechen: a.flaechen } : {}), ...(a.boden?.werte ? { boden: { ...d.rasen.boden, werte: a.boden.werte, datum: a.boden.datum || d.rasen.boden?.datum, flaecheId: a.boden.flaecheId || '' } } : {}) });
     }
-    msg.textContent = `Fertig: ${z.neu} neue Pflanzen, ${z.pflege} Pflegehinweise, ${z.bilder} Bilder${z.wiki ? ', ' + z.wiki + ' Wikipedia-Links' : ''}${d.rasen ? ', Rasendaten' : ''}.`;
+    msg.textContent = `Fertig: ${z.neu} neue Pflanzen${z.umbenannt ? ', ' + z.umbenannt + ' umbenannt' : ''}, ${z.pflege} Pflegehinweise, ${z.bilder} Bilder${z.wiki ? ', ' + z.wiki + ' Wikipedia-Links' : ''}${d.rasen ? ', Rasendaten' : ''}.`;
   } catch (err) { msg.textContent = 'Import fehlgeschlagen: ' + err.message; }
   e.target.value = '';
 }
