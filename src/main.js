@@ -148,7 +148,7 @@ function garten() {
   const aktiv = !!(filter.s || filter.f || filter.n);
   const opt = (w, t) => `<option value="${w}" ${filter.s === w || filter.f === w || filter.n === w ? 'selected' : ''}>${t}</option>`;
   M(`<h1>🪴 Mein Garten</h1>
-    <input type="search" id="q" placeholder="Name, lateinischer Name oder Notiz" value="${esc(filter.q)}">
+    <input type="search" id="q" placeholder="Name, lateinischer Name, Notiz oder Horstmann" value="${esc(filter.q)}">
     <div class="chips">${listen.map(l => `<button data-l="${esc(l)}" class="${filter.liste === l ? 'on' : ''}">${esc(l)}</button>`).join('')}</div>
     <details class="filter" ${aktiv ? 'open' : ''}><summary>Weitere Filter${aktiv ? ' (aktiv)' : ''}</summary>
       <div class="reihe" style="margin-top:8px"><select id="fs"><option value="">Standort: alle</option>${['Beet', 'Topf', 'Zimmer'].map(x => opt(x, x)).join('')}</select>
@@ -157,7 +157,7 @@ function garten() {
     <p class="klein" id="anz"></p><div class="liste" id="lst"></div><a class="btn fab" href="#/neu">＋ Pflanze</a>`);
   const zeig = () => {
     const q = norm(filter.q), { s: st, f, n } = filter;
-    const l = plants.filter(p => (filter.liste === 'Alle' || p.liste === filter.liste) && (!q || norm(p.name + ' ' + p.latin + ' ' + (p.notiz || '')).includes(q)) && (!st || p.standort === st) && (!n || p.notiz) &&
+    const l = plants.filter(p => (filter.liste === 'Alle' || p.liste === filter.liste) && (!q || norm(p.name + ' ' + p.latin + ' ' + (p.notiz || '') + (p.horstmann?.url ? ' Horstmann' : '')).includes(q)) && (!st || p.standort === st) && (!n || p.notiz) &&
       (!f || (f === 'unb' ? typeof p.care?.frosthaerte !== 'number' : f === 'empf' ? p.care?.frosthaerte > -10 : p.care?.frosthaerte < -15)));
     document.getElementById('anz').textContent = `${l.length} von ${plants.length} Pflanzen`;
     document.getElementById('lst').innerHTML = l.map(zeile).join('') || '<div class="leer">Keine Pflanzen gefunden.</div>';
