@@ -76,3 +76,7 @@ details.detail>summary h2{margin:.4em 0}
 .reihe.fl{flex-wrap:nowrap}.reihe.fl>input[type=text]{min-width:0;flex:1 1 auto}.reihe.fl>button{flex:none;min-width:46px;padding:0}
 .tabs a{overflow:hidden;text-overflow:clip}
 @media (max-width:360px){.tabs a{font-size:.72rem}}
+
+/* Hilfe und Verfahrensdokumentation */
+.doku{max-width:46rem}.doku h2{margin-top:1.6em}.doku p,.doku li{line-height:1.5}.doku ul{padding-left:1.2em}.doku li{margin:.35em 0}
+.doku code{background:var(--gruen-l);border-radius:5px;padding:1px 5px;font-size:.92em;overflow-wrap:anywhere}
