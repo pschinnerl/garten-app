@@ -1,6 +1,7 @@
 import './style.css';
 import { auth, db } from './firebase.js';
 import { signInWithEmailAndPassword, onAuthStateChanged, signOut } from 'firebase/auth';
+import { kiAn, kiSetzen, assistentSeite } from './assistent.js';
 import { collection, doc, onSnapshot, setDoc, updateDoc, deleteDoc, writeBatch } from 'firebase/firestore';
 
 // ---------- Hilfsfunktionen ----------
@@ -79,13 +80,14 @@ function route(behalten = false) {
   ausstehend = false;
   const y = window.scrollY;
   const [, seite = '', arg] = location.hash.split('/');
-  const r = { '': start, garten: garten, rasen: rasenSeite, pflanze: () => pflanze(arg), kalender, suche: garten, einstellungen, neu: () => formular(null) }[seite] || start;
+  const r = { '': start, garten: garten, rasen: rasenSeite, pflanze: () => pflanze(arg), kalender, suche: garten, fragen: () => kiAn() ? assistentSeite(M, { plants: () => plants, wetter: () => wetter, cfg, monatKey }) : einstellungen(), einstellungen, neu: () => formular(null) }[seite] || start;
   $app.innerHTML = tabs(seite) + '<main id="m"></main>';
   r();
   window.scrollTo(0, behalten ? y : 0);
 }
 function tabs(s) {
   const t = [['', '🏡', 'Start'], ['garten', '🪴', 'Garten'], ['kalender', '📅', 'Kalender'], ['rasen', '🌾', 'Rasen'], ['einstellungen', '⚙️', 'Mehr']];
+  if (kiAn()) t.splice(4, 0, ['fragen', '💬', 'Fragen']);
   return `<nav class="tabs">${t.map(([k, i, n]) => `<a href="#/${k}" class="${s === k || (k === 'garten' && s === 'pflanze') ? 'on' : ''}"><b>${i}</b>${n}</a>`).join('')}</nav>`;
 }
 const M = html => { document.getElementById('m').innerHTML = html; };
@@ -345,8 +347,11 @@ function einstellungen() {
   <div class="karte"><h3>Daten importieren</h3><p class="klein">Eine Datei mit Pflanzen, Pflegehinweisen, Vermehrung, Rasendaten und Beispielbildern. Eigene Eingaben, Fotos und Haken bleiben erhalten; mehrfaches Importieren ist unbedenklich.</p><input type="file" accept=".json" id="imp"></div>
   <div class="karte"><h3>Datensicherung</h3><p class="klein">Sichert alle Pflanzen mit Notizen, Aufgaben-Haken, eigenen Fotos und Beispielbildern sowie die Rasendaten in einer Datei.</p><button class="sek" id="exp">Alle Daten als Datei speichern</button>
   <p class="klein" style="margin-top:14px">Wiederherstellen aus einer Sicherungsdatei. Gleiche Pflanzen und die Rasendaten werden dabei ersetzt, du wirst vorher gefragt.</p><input type="file" accept=".json" id="rst"></div>
+  <div class="karte"><h3>💬 Garten fragen (KI)</h3><label class="aufgabe"><input type="checkbox" id="kian" ${kiAn() ? 'checked' : ''}><span>KI-Assistent einschalten</span></label>
+    <p class="klein">Beim Fragen werden deine Frage sowie Pflanzenliste, Pflegehinweise, Notizen und Wetter an Googles Gemini gesendet (keine Fotos, keine Zugangsdaten). Antworten können falsch sein. Maximal 30 Fragen pro Tag.</p></div>
   <div class="karte"><button class="sek" id="out">Abmelden</button></div><p class="klein" id="msg">${esc(letzteMeldung)}</p>`);
   document.getElementById('sv').onclick = () => { localStorage.setItem('garten-cfg', JSON.stringify({ ort: ort.value, lat: +lat.value, lon: +lon.value })); ladeWetter(); setMsg('Gespeichert.'); };
+  document.getElementById('kian').onchange = e => { kiSetzen(e.target.checked); route(true); };
   document.getElementById('out').onclick = () => signOut(auth);
   document.getElementById('exp').onclick = () => {
     const sicherung = { art: 'garten-sicherung', version: 2, datum: new Date().toISOString(), pflanzen: plants, rasen };

@@ -1,5 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, connectAuthEmulator } from 'firebase/auth';
+import { initializeAppCheck, ReCaptchaEnterpriseProvider } from 'firebase/app-check';
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, connectFirestoreEmulator } from 'firebase/firestore';
 
 // Die Web-Konfiguration enthält keine Geheimnisse; geschützt sind die Daten durch die Firestore-Regeln.
@@ -23,4 +24,12 @@ export const db = initializeFirestore(app, {
 if (import.meta.env.VITE_EMULATOR) {
   connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
   connectFirestoreEmulator(db, '127.0.0.1', 8080);
+}
+
+// App Check schützt die KI-Funktion vor Missbrauch durch Dritte. Der reCAPTCHA-Enterprise-Schlüssel (öffentlich, kein Geheimnis)
+// kommt aus der Firebase-Konsole (App Check → Apps → reCAPTCHA Enterprise) und wird als VITE_RECAPTCHA_KEY oder hier eingetragen.
+const APPCHECK_KEY = import.meta.env.VITE_RECAPTCHA_KEY || '';
+if (import.meta.env.DEV && import.meta.env.VITE_APPCHECK_DEBUG) globalThis.FIREBASE_APPCHECK_DEBUG_TOKEN = true;
+if (APPCHECK_KEY || globalThis.FIREBASE_APPCHECK_DEBUG_TOKEN) {
+  initializeAppCheck(app, { provider: new ReCaptchaEnterpriseProvider(APPCHECK_KEY), isTokenAutoRefreshEnabled: true });
 }
