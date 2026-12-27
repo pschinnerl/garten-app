@@ -39,6 +39,8 @@ button.rot{background:var(--frost)}
 .leer{color:var(--grau);padding:14px;text-align:center}
 .fab{position:fixed;right:16px;bottom:calc(86px + env(safe-area-inset-bottom));border-radius:999px;padding:14px 20px;box-shadow:0 4px 14px #0003;z-index:4}
 @media (min-width:900px){.fab{bottom:24px}}
+.fab2{bottom:calc(146px + env(safe-area-inset-bottom))}
+@media (min-width:900px){.fab2{bottom:84px}}
 
 .gruppe{padding:6px 0;border-bottom:1px solid var(--rand)}.gruppe:last-child{border-bottom:0}.gruppe>b{display:inline-block;margin-bottom:2px}.gruppe .aufgabe{border:0;padding:6px 0}
 details.filter{margin:8px 0}details.filter summary,details.karte summary{cursor:pointer;color:var(--gruen-d,#2f6b34);font-weight:600;padding:6px 0}

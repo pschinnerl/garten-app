@@ -155,7 +155,7 @@ function garten() {
       <div class="reihe" style="margin-top:8px"><select id="fs"><option value="">Standort: alle</option>${['Beet', 'Topf', 'Zimmer'].map(x => opt(x, x)).join('')}</select>
       <select id="ff"><option value="">Frosthärte: alle</option>${opt('empf', 'empfindlich (nur bis -10 °C)')}${opt('hart', 'winterhart (unter -15 °C)')}${opt('unb', 'unbekannt')}</select>
       <select id="fn"><option value="">Notiz: egal</option>${opt('1', 'mit Notiz')}</select></div></details>
-    <p class="klein" id="anz"></p><div class="liste" id="lst"></div><a class="btn fab" href="#/neu">＋ Pflanze</a><a class="btn fab" href="#/foto" style="bottom:70px">📷 Foto</a>`);
+    <p class="klein" id="anz"></p><div class="liste" id="lst"></div><a class="btn fab" href="#/neu">＋ Pflanze</a><a class="btn fab fab2" href="#/foto">📷 Foto</a>`);
   const zeig = () => {
     const q = norm(filter.q), { s: st, f, n } = filter;
     const l = plants.filter(p => (filter.liste === 'Alle' || p.liste === filter.liste) && (!q || norm(p.name + ' ' + p.latin + ' ' + (p.notiz || '') + (p.horstmann?.url ? ' Horstmann' : '')).includes(q)) && (!st || p.standort === st) && (!n || p.notiz) &&
