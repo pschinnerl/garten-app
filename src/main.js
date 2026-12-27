@@ -2,7 +2,7 @@ import './style.css';
 import { auth, db } from './firebase.js';
 import { signInWithEmailAndPassword, onAuthStateChanged, signOut } from 'firebase/auth';
 import { fotoSeite, fotoEinstellungenHtml, fotoEinstellungenBinden } from './foto.js';
-import { collection, doc, onSnapshot, setDoc, updateDoc, deleteDoc, writeBatch } from 'firebase/firestore';
+import { collection, doc, onSnapshot, setDoc, updateDoc, deleteDoc, writeBatch, getDocs } from 'firebase/firestore';
 
 // ---------- Hilfsfunktionen ----------
 const $app = document.getElementById('app');
@@ -10,12 +10,22 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const MONATE = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 const monatKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 const norm = s => String(s || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+// Löschschutz: Beim Löschen merkt sich die App Name(n) und ID der Pflanze. Importe legen sie dann nicht wieder an.
+const sperrNamen = q => [q.name, ...(q.fruehereNamen || [])].map(norm).filter(Boolean);
+const istGesperrt = (g, x) => g.some(t => (x.id && t.id === x.id) || (t.namen || []).includes(norm(x.name)));
+const merke = (b, q) => b.set(doc(db, 'users', uid, 'geloescht', q.id), { name: q.name, latin: q.latin || '', namen: sperrNamen(q), datum: new Date().toISOString() });
+// Eine Pflanze bewusst (wieder) anlegen oder wiederherstellen hebt die Sperre für diese ID und diese Namen auf.
+async function entsperre(b, q) {
+  const namen = new Set(sperrNamen(q));
+  for (const t of geloescht) if (t.id === q.id || (t.namen || []).some(n => namen.has(n))) b.delete(doc(db, 'users', uid, 'geloescht', t.id));
+}
 const slug = s => norm(s).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 80);
 const STANDORT_ICON = { Beet: '🌱', Topf: '🪴', Zimmer: '🏠' };
 
 let uid = null;
 let plants = [];          // alle Pflanzen des Nutzers
-let unsub = null, unsubR = null;
+let unsub = null, unsubR = null, unsubG = null;
+let geloescht = [];       // Löschschutz: Merkliste gelöschter Pflanzen (users/{uid}/geloescht), gilt auf allen Geräten
 let rasen = null;        // Rasendaten (Düngeplan, Bodenanalyse)
 const cfg = () => JSON.parse(localStorage.getItem('garten-cfg') || '{"lat":52.2276,"lon":11.0108,"ort":"Helmstedt"}');
 
@@ -23,12 +33,17 @@ const cfg = () => JSON.parse(localStorage.getItem('garten-cfg') || '{"lat":52.22
 onAuthStateChanged(auth, user => {
   if (unsub) { unsub(); unsub = null; }
   if (unsubR) { unsubR(); unsubR = null; }
-  if (!user) { uid = null; plants = []; rasen = null; return renderLogin(); }
+  if (unsubG) { unsubG(); unsubG = null; }
+  if (!user) { uid = null; plants = []; rasen = null; geloescht = []; return renderLogin(); }
   uid = user.uid;
   unsub = onSnapshot(collection(db, 'users', uid, 'plants'), snap => {
     plants = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => a.name.localeCompare(b.name, 'de'));
     datenGeaendert();
   }, err => { $app.innerHTML = `<main><div class="karte warn">Daten konnten nicht geladen werden: ${esc(err.message)}</div></main>`; });
+  unsubG = onSnapshot(collection(db, 'users', uid, 'geloescht'), snap => {
+    geloescht = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    if (location.hash.startsWith('#/einstellungen')) datenGeaendert();
+  });
   unsubR = onSnapshot(doc(db, 'users', uid, 'rasen', 'daten'), snap => {
     rasen = snap.exists() ? snap.data() : null;
     datenGeaendert();
@@ -264,10 +279,12 @@ function formular(p) {
     e.preventDefault();
     const data = { name: n.value.trim(), latin: l.value.trim(), count: +c.value || 1, standort: s.value, liste: li.value.trim(), notiz: no.value.trim(), pflanzdatum: pd.value || '' };
     const id = p ? p.id : slug(data.latin || data.name) + '-' + Date.now().toString(36);
-    await setDoc(doc(db, 'users', uid, 'plants', id), data, { merge: true });
+    const b = writeBatch(db); b.set(doc(db, 'users', uid, 'plants', id), data, { merge: true });
+    if (!p) await entsperre(b, { id, name: data.name });   // bewusst neu angelegt: Löschschutz für diesen Namen aufheben
+    await b.commit();
     location.hash = '#/pflanze/' + id;
   };
-  if (p) document.getElementById('del').onclick = async () => { if (confirm(`„${p.name}“ wirklich löschen?`)) { await deleteDoc(doc(db, 'users', uid, 'plants', p.id)); location.hash = '#/garten'; } };
+  if (p) document.getElementById('del').onclick = async () => { if (confirm(`„${p.name}“ wirklich löschen?`)) { const b = writeBatch(db); b.delete(doc(db, 'users', uid, 'plants', p.id)); merke(b, p); await b.commit(); location.hash = '#/garten'; } };
 }
 
 // ---------- Kalender ----------
@@ -358,12 +375,14 @@ function einstellungen() {
   <div class="karte"><h3>Daten importieren</h3><p class="klein">Eine Datei mit Pflanzen, Pflegehinweisen, Vermehrung, Rasendaten und Beispielbildern. Eigene Eingaben, Fotos und Haken bleiben erhalten; mehrfaches Importieren ist unbedenklich.</p><input type="file" accept=".json" id="imp"></div>
   <div class="karte"><h3>Datensicherung</h3><p class="klein">Sichert alle Pflanzen mit Notizen, Aufgaben-Haken, eigenen Fotos und Beispielbildern sowie die Rasendaten in einer Datei.</p><button class="sek" id="exp">Alle Daten als Datei speichern</button>
   <p class="klein" style="margin-top:14px">Wiederherstellen aus einer Sicherungsdatei. Gleiche Pflanzen und die Rasendaten werden dabei ersetzt, du wirst vorher gefragt.</p><input type="file" accept=".json" id="rst"></div>
+  <div class="karte"><h3>Gelöschte Pflanzen</h3><p class="klein">Was du löschst, legt ein Import nicht wieder an. Das gilt auf allen Geräten. Eine Pflanze von Hand neu anzulegen oder aus einer Sicherung wiederherzustellen geht immer.</p>${geloescht.length ? geloescht.map(t => `<div class="reihe"><span>${esc(t.name)}</span><button class="sek" data-erlaube="${esc(t.id)}">Wieder zulassen</button></div>`).join('') : '<p class="klein">Keine.</p>'}</div>
   <div class="karte"><button class="sek" id="out">Abmelden</button></div><p class="klein" id="msg">${esc(letzteMeldung)}</p>`);
   document.getElementById('sv').onclick = () => { localStorage.setItem('garten-cfg', JSON.stringify({ ort: ort.value, lat: +lat.value, lon: +lon.value })); ladeWetter(); setMsg('Gespeichert.'); };
   fotoEinstellungenBinden(setMsg);
+  document.querySelectorAll('[data-erlaube]').forEach(bt => bt.onclick = async () => { await deleteDoc(doc(db, 'users', uid, 'geloescht', bt.dataset.erlaube)); setMsg('Wieder zugelassen: spätere Importe dürfen die Pflanze neu anlegen.'); });
   document.getElementById('out').onclick = () => signOut(auth);
   document.getElementById('exp').onclick = () => {
-    const sicherung = { art: 'garten-sicherung', version: 2, datum: new Date().toISOString(), pflanzen: plants, rasen };
+    const sicherung = { art: 'garten-sicherung', version: 3, datum: new Date().toISOString(), pflanzen: plants, rasen, geloescht };
     const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([JSON.stringify(sicherung)], { type: 'application/json' })), download: `garten-sicherung-${new Date().toISOString().slice(0, 10)}.json` }); a.click();
     setMsg(`Gesichert: ${plants.length} Pflanzen${rasen ? ' und Rasendaten' : ''}.`);
   };
@@ -382,13 +401,18 @@ async function wiederherstellen(e) {
     const ersetzt = pf.filter(x => vorhanden.has(x.id)).length;
     const frage = `Sicherung vom ${roh.datum ? new Date(roh.datum).toLocaleString('de-DE') : 'unbekanntem Datum'}: ${pf.length} Pflanzen${roh.rasen ? ' und Rasendaten' : ''}.\n\n${ersetzt} vorhandene Pflanzen${roh.rasen && rasen ? ' und die jetzigen Rasendaten' : ''} werden durch den Stand der Sicherung ersetzt. Pflanzen, die nur in der App stehen, bleiben erhalten.\n\nWiederherstellen?`;
     if (!confirm(frage)) { msg.textContent = 'Abgebrochen, nichts geändert.'; e.target.value = ''; return; }
-    let batch = writeBatch(db), cnt = 0;
+    let batch = writeBatch(db), cnt = 0; const sperre = writeBatch(db);
     for (const x of pf) {
       const { id, ...daten } = x;
+      await entsperre(sperre, x);   // wiederhergestellte Pflanzen sind wieder erlaubt (bewusste Aktion)
       batch.set(doc(db, 'users', uid, 'plants', id), daten);
       if (++cnt >= 20) { await batch.commit(); batch = writeBatch(db); cnt = 0; }
     }
     await batch.commit();
+    // Gelöscht-Merkliste der Sicherung zusätzlich übernehmen (außer für Pflanzen, die gerade wiederhergestellt wurden); bestehende Einträge bleiben
+    const idsNeu = new Set(pf.map(x => x.id)), namenNeu = new Set(pf.flatMap(sperrNamen));
+    for (const t of roh.geloescht || []) if (t.id && !idsNeu.has(t.id) && !(t.namen || []).some(n => namenNeu.has(n))) sperre.set(doc(db, 'users', uid, 'geloescht', t.id), { name: t.name, latin: t.latin || '', namen: t.namen || [], datum: t.datum || '' });
+    await sperre.commit();
     if (roh.rasen) await setDoc(rasenRef(), roh.rasen);
     msg.textContent = `Wiederhergestellt: ${pf.length} Pflanzen${roh.rasen ? ' und Rasendaten' : ''}.`;
   } catch (err) { msg.textContent = 'Wiederherstellung fehlgeschlagen: ' + err.message; }
@@ -400,7 +424,7 @@ async function importDatei(e) {
   const msg = msgObj;
   try {
     const roh = JSON.parse(await f.text());
-    const bekannt = ['pflanzen', 'pflege', 'bilder', 'rasen', 'wiki', 'umbenennen', 'horstmann', 'verschieben', 'notizAnhaengen', 'pflanzdatum'].some(k => k in roh);
+    const bekannt = ['pflanzen', 'pflege', 'bilder', 'rasen', 'wiki', 'umbenennen', 'horstmann', 'verschieben', 'notizAnhaengen', 'pflanzdatum', 'geloescht'].some(k => k in roh);
     const d = !Array.isArray(roh) && !bekannt ? (Object.values(roh).find(v => v)?.data ? { bilder: roh } : { wiki: roh }) : Array.isArray(roh) ? { [roh[0]?.care || roh[0]?.tasks ? 'pflege' : roh[0]?.data ? 'bilder' : 'pflanzen']: roh } : roh;
     const bilder = Array.isArray(d.bilder) ? d.bilder : Object.entries(d.bilder || {}).filter(([, v]) => v).map(([name, v]) => ({ name, ...v }));
     const pl = [...plants];
@@ -408,6 +432,14 @@ async function importDatei(e) {
     const send = async (ref, data, force) => { batch.set(ref, data, { merge: true }); if (++cnt >= (force || 100)) { await batch.commit(); batch = writeBatch(db); cnt = 0; } };
     const passt = (q, name) => norm(q.name) === norm(name) || (q.fruehereNamen || []).some(n => norm(n) === norm(name));
     const finde = x => pl.find(q => passt(q, x.name));
+    // Löschschutz: aktuelle Merkliste frisch laden. Der Schlüssel „geloescht“ markiert Pflanzen als gelöscht, ohne etwas zu löschen (nur wenn es keine Pflanze dieses Namens mehr gibt).
+    let g = (await getDocs(collection(db, 'users', uid, 'geloescht'))).docs.map(x => ({ id: x.id, ...x.data() }));
+    for (const v of d.geloescht || []) {
+      const id = v.id || slug(v.latin || v.name);
+      if (!v.name || pl.some(q => passt(q, v.name)) || istGesperrt(g, { id, name: v.name })) { z.sperreUebersprungen = (z.sperreUebersprungen || 0) + 1; continue; }
+      const t = { id, name: v.name, latin: v.latin || '', namen: [norm(v.name)], datum: new Date().toISOString() };
+      await setDoc(doc(db, 'users', uid, 'geloescht', id), { name: t.name, latin: t.latin, namen: t.namen, datum: t.datum }); g.push(t); z.gemerkt = (z.gemerkt || 0) + 1;
+    }
     for (const v of d.pflanzdatum || []) {
       const q = pl.find(r => passt(r, v.name)); if (!q || q.pflanzdatum) continue;
       q.pflanzdatum = v.datum; await send(doc(db, 'users', uid, 'plants', q.id), { pflanzdatum: v.datum }); z.datum = (z.datum || 0) + 1;
@@ -432,6 +464,7 @@ async function importDatei(e) {
     }
     for (const x of d.pflanzen || []) {
       if (finde(x)) continue;   // vorhandene Pflanzen bleiben unverändert (eigene Eingaben)
+      if (istGesperrt(g, x)) { z.gesperrt = (z.gesperrt || 0) + 1; continue; }   // vom Nutzer gelöscht: nicht wieder anlegen
       const nid = x.id || slug(x.latin || x.name); pl.push({ id: nid, name: x.name, latin: x.latin || '', tasks: [] });
       await send(doc(db, 'users', uid, 'plants', nid), { name: x.name, latin: x.latin || '', count: x.count || 1, liste: x.liste || '', standort: x.standort || 'Beet', ...(x.standortAbgeleitet ? { standortAbgeleitet: true } : {}), ...(x.notiz ? { notiz: x.notiz } : {}) }); z.neu++;
     }
@@ -461,7 +494,7 @@ async function importDatei(e) {
       const a = rasen || {};
       await setDoc(rasenRef(), { ...d.rasen, erledigt: a.erledigt || {}, ...(a.flaechen ? { flaechen: a.flaechen } : {}), ...(a.boden?.werte ? { boden: { ...d.rasen.boden, werte: a.boden.werte, datum: a.boden.datum || d.rasen.boden?.datum, flaecheId: a.boden.flaecheId || '' } } : {}) });
     }
-    msg.textContent = `Fertig: ${z.neu} neue Pflanzen${z.umbenannt ? ', ' + z.umbenannt + ' umbenannt' : ''}${z.verschoben ? ', ' + z.verschoben + ' verschoben' : ''}${z.notizen ? ', ' + z.notizen + ' Notizen ergänzt' : ''}${z.datum ? ', ' + z.datum + ' Pflanzdaten' : ''}, ${z.pflege} Pflegehinweise, ${z.bilder} Bilder${z.wiki ? ', ' + z.wiki + ' Wikipedia-Links' : ''}${z.horstmann ? ', ' + z.horstmann + ' Horstmann-Links' : ''}${d.rasen ? ', Rasendaten' : ''}.`;
+    msg.textContent = `Fertig: ${z.neu} neue Pflanzen${z.gesperrt ? ' (' + z.gesperrt + ' übersprungen, weil von dir gelöscht)' : ''}${z.gemerkt ? ', ' + z.gemerkt + ' als gelöscht gemerkt' : ''}${z.umbenannt ? ', ' + z.umbenannt + ' umbenannt' : ''}${z.verschoben ? ', ' + z.verschoben + ' verschoben' : ''}${z.notizen ? ', ' + z.notizen + ' Notizen ergänzt' : ''}${z.datum ? ', ' + z.datum + ' Pflanzdaten' : ''}, ${z.pflege} Pflegehinweise, ${z.bilder} Bilder${z.wiki ? ', ' + z.wiki + ' Wikipedia-Links' : ''}${z.horstmann ? ', ' + z.horstmann + ' Horstmann-Links' : ''}${d.rasen ? ', Rasendaten' : ''}.`;
   } catch (err) { msg.textContent = 'Import fehlgeschlagen: ' + err.message; }
   e.target.value = '';
 }
