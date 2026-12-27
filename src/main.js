@@ -1,6 +1,7 @@
 import './style.css';
 import { auth, db } from './firebase.js';
 import { signInWithEmailAndPassword, onAuthStateChanged, signOut } from 'firebase/auth';
+import { fotoSeite, fotoEinstellungenHtml, fotoEinstellungenBinden } from './foto.js';
 import { collection, doc, onSnapshot, setDoc, updateDoc, deleteDoc, writeBatch, getDocs } from 'firebase/firestore';
 
 // ---------- Hilfsfunktionen ----------
@@ -94,7 +95,7 @@ function route(behalten = false) {
   ausstehend = false;
   const y = window.scrollY;
   const [, seite = '', arg] = location.hash.split('/');
-  const r = { '': start, garten: garten, rasen: rasenSeite, pflanze: () => pflanze(arg), kalender, suche: garten, einstellungen, neu: () => formular(null) }[seite] || start;
+  const r = { '': start, garten: garten, rasen: rasenSeite, pflanze: () => pflanze(arg), kalender, suche: garten, einstellungen, neu: () => formular(null), foto: () => fotoSeite({ M, esc, norm, slug, db, getUid: () => uid, getPlants: () => plants, verkleinern }) }[seite] || start;
   $app.innerHTML = tabs(seite) + '<main id="m"></main>';
   r();
   window.scrollTo(0, behalten ? y : 0);
@@ -169,7 +170,7 @@ function garten() {
       <div class="reihe" style="margin-top:8px"><select id="fs"><option value="">Standort: alle</option>${['Beet', 'Topf', 'Zimmer'].map(x => opt(x, x)).join('')}</select>
       <select id="ff"><option value="">Frosthärte: alle</option>${opt('empf', 'empfindlich (nur bis -10 °C)')}${opt('hart', 'winterhart (unter -15 °C)')}${opt('unb', 'unbekannt')}</select>
       <select id="fn"><option value="">Notiz: egal</option>${opt('1', 'mit Notiz')}</select></div></details>
-    <p class="klein" id="anz"></p><div class="liste" id="lst"></div><a class="btn fab" href="#/neu">＋ Pflanze</a>`);
+    <p class="klein" id="anz"></p><div class="liste" id="lst"></div><a class="btn fab" href="#/neu">＋ Pflanze</a><a class="btn fab fab2" href="#/foto">📷 Foto</a>`);
   const zeig = () => {
     const q = norm(filter.q), { s: st, f, n } = filter;
     const l = plants.filter(p => (filter.liste === 'Alle' || p.liste === filter.liste) && (!q || norm(p.name + ' ' + p.latin + ' ' + (p.notiz || '') + (p.horstmann?.url ? ' Horstmann' : '')).includes(q)) && (!st || p.standort === st) && (!n || p.notiz) &&
@@ -370,6 +371,7 @@ function einstellungen() {
   const c = cfg();
   M(`<h1>⚙️ Mehr</h1>
   <div class="karte"><h3>Standort für Frostwarnung</h3><div class="reihe"><input type="text" id="ort" value="${esc(c.ort)}" style="max-width:200px"><input type="number" step="0.0001" id="lat" value="${c.lat}" style="max-width:120px"><input type="number" step="0.0001" id="lon" value="${c.lon}" style="max-width:120px"><button id="sv">Speichern</button></div></div>
+  ${fotoEinstellungenHtml(esc)}
   <div class="karte"><h3>Daten importieren</h3><p class="klein">Eine Datei mit Pflanzen, Pflegehinweisen, Vermehrung, Rasendaten und Beispielbildern. Eigene Eingaben, Fotos und Haken bleiben erhalten; mehrfaches Importieren ist unbedenklich.</p><input type="file" accept=".json" id="imp"></div>
   <div class="karte"><h3>Datensicherung</h3><p class="klein">Sichert alle Pflanzen mit Notizen, Aufgaben-Haken, eigenen Fotos und Beispielbildern sowie die Rasendaten in einer Datei.</p><button class="sek" id="exp">Alle Daten als Datei speichern</button>
   <p class="klein" style="margin-top:14px">Wiederherstellen aus einer Sicherungsdatei. Gleiche Pflanzen und die Rasendaten werden dabei ersetzt, du wirst vorher gefragt.</p><input type="file" accept=".json" id="rst"></div>
@@ -377,6 +379,7 @@ function einstellungen() {
   <div class="karte"><button class="sek" id="out">Abmelden</button></div><p class="klein" id="msg">${esc(letzteMeldung)}</p>`);
   document.getElementById('sv').onclick = () => { localStorage.setItem('garten-cfg', JSON.stringify({ ort: ort.value, lat: +lat.value, lon: +lon.value })); ladeWetter(); setMsg('Gespeichert.'); };
   document.querySelectorAll('[data-erlaube]').forEach(bt => bt.onclick = async () => { await deleteDoc(doc(db, 'users', uid, 'geloescht', bt.dataset.erlaube)); setMsg('Wieder zugelassen: spätere Importe dürfen die Pflanze neu anlegen.'); });
+  fotoEinstellungenBinden(setMsg);
   document.getElementById('out').onclick = () => signOut(auth);
   document.getElementById('exp').onclick = () => {
     const sicherung = { art: 'garten-sicherung', version: 3, datum: new Date().toISOString(), pflanzen: plants, rasen, geloescht };
