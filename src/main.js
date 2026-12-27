@@ -200,12 +200,13 @@ function pflanze(id) {
   document.getElementById('bearb').onclick = e => { e.preventDefault(); formular(p); };
   document.getElementById('foto').onchange = async e => { const f = e.target.files[0]; if (f) await fotoHinzu(p, f); };
 }
-// Link zu Claude mit vorbelegter Frage zur Pflanze (Daten landen nur im eigenen Claude-Chat, wenn du den Link öffnest und abschickst).
+// Link zu Claude mit vorbelegter Frage zur Pflanze (Der Text steht in der Adresse: Er geht schon beim Öffnen an claude.ai und bleibt im Browserverlauf).
+const kurz = (t, n) => { t = String(t); return t.length > n ? t.slice(0, n) + ' …' : t; };
 function claudeLink(p) {
   const c = p.care || {}, z = [];
   z.push(`Ich habe im Garten: ${p.name}${p.latin ? ` (${p.latin})` : ''}, ${p.count || 1} Stück, Standort ${p.standort || 'unbekannt'}${p.liste ? `, Bereich „${p.liste}“` : ''}${p.pflanzdatum ? `, gepflanzt/gekauft ${datDe(p.pflanzdatum)}` : ''}. Ort: ${cfg().ort}.`);
-  if (p.notiz) z.push(`Meine Notiz: ${p.notiz}`);
-  const pf = ['licht', 'wasser', 'schnitt', 'duengung'].filter(k => c[k]).map(k => `${k}: ${c[k]}`);
+  if (p.notiz) z.push(`Meine Notiz: ${kurz(p.notiz, 500)}`);
+  const pf = ['licht', 'wasser', 'schnitt', 'duengung'].filter(k => c[k]).map(k => `${k}: ${kurz(c[k], 200)}`);
   if (pf.length) z.push(`Pflegehinweise in meiner App${c.ki ? ' (KI-erstellt, nicht geprüft)' : ''}: ${pf.join('; ')}.`);
   z.push('Meine Frage dazu: ');
   return 'https://claude.ai/new?q=' + encodeURIComponent(z.join('\n'));
