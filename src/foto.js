@@ -26,9 +26,9 @@ async function erkennen() {
   const u = `${URL_API}?api-key=${encodeURIComponent(key)}&lang=de&nb-results=5&no-reject=true`;
   let r;
   try { r = await fetch(u, { method: 'POST', body: fd }); }
-  catch { throw new Error('Keine Verbindung zu Pl@ntNet (offline, oder der Dienst erlaubt den Zugriff aus der App nicht).'); }
+  catch { throw new Error('Keine Verbindung zu Pl@ntNet (offline, oder die Adresse der App ist bei Pl@ntNet nicht freigegeben). Bitte in den Schlüssel-Einstellungen bei my.plantnet.org „expose my API key“ ankreuzen und https://garten-app-78506.web.app unter „Authorized domains“ eintragen, ohne Pfad und ohne Schrägstrich am Ende.'); }
   if (r.status === 404) return [];
-  if (r.status === 401 || r.status === 403) throw new Error('Pl@ntNet lehnt den Schlüssel ab. Bitte unter „Mehr“ prüfen.');
+  if (r.status === 401 || r.status === 403) throw new Error('Pl@ntNet lehnt den Schlüssel ab. Bitte unter „Mehr“ prüfen und bei my.plantnet.org kontrollieren, ob „expose my API key“ angekreuzt und https://garten-app-78506.web.app als erlaubte Domain eingetragen ist.');
   if (r.status === 429) throw new Error('Das Tageslimit von Pl@ntNet (500 Erkennungen) ist erreicht. Morgen geht es wieder.');
   if (!r.ok) throw new Error(`Pl@ntNet-Fehler ${r.status}.`);
   const j = await r.json();
@@ -135,6 +135,7 @@ export function fotoSeite(ctx) {
 export function fotoEinstellungenHtml(esc) {
   return `<div class="karte"><h3>📷 Pflanzenerkennung (Pl@ntNet)</h3>
     <p class="klein">Kostenloser Schlüssel von <a href="https://my.plantnet.org" target="_blank" rel="noopener">my.plantnet.org</a> (Konto anlegen, API-Schlüssel kopieren). Kostenlos bis 500 Erkennungen pro Tag, darüber gibt es nur eine Fehlermeldung, keine Kosten. Der Schlüssel wird nur auf diesem Gerät gespeichert.</p>
+    <p class="klein"><b>Einmalig bei Pl@ntNet einstellen</b> (Konto → Schlüssel-Einstellungen): „expose my API key“ ankreuzen und unter „Authorized domains“ genau <b>https://garten-app-78506.web.app</b> eintragen, ohne Pfad und ohne Schrägstrich am Ende. Anfragen von anderen Adressen werden dann abgewiesen, der Schlüssel ist also auch im Browser geschützt.</p>
     <div class="reihe"><input type="text" id="pnk" value="${esc(plantnetKey())}" placeholder="API-Schlüssel" autocomplete="off" autocapitalize="off"><button id="pns">Speichern</button></div></div>`;
 }
 export function fotoEinstellungenBinden(setMsg) {
