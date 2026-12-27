@@ -196,9 +196,20 @@ function pflanze(id) {
     <h2>Aufgaben</h2><div class="karte">${(p.tasks || []).length ? p.tasks.map(a => `<div class="aufgabe ${(a.erledigt || {})[key] ? 'fertig' : ''}"><span><b>${esc(a.titel)}</b><br><span class="klein">${(a.monate || []).map(m => MONATE[m - 1].slice(0, 3)).join(', ') || 'jederzeit'}</span></span></div>`).join('') : '<div class="leer">Keine Aufgaben hinterlegt.</div>'}</div>
     ${p.pflanzdatum ? `<h2>Gekauft / gepflanzt</h2><div class="karte"><b>${datDe(p.pflanzdatum)}</b></div>` : ''}
     ${p.notiz ? `<h2>Notizen</h2><div class="karte" style="white-space:pre-wrap">${esc(p.notiz)}</div>` : ''}
-    <div class="reihe" style="margin-top:14px"><a class="btn sek" href="#/neu/${p.id}" id="bearb">Bearbeiten</a><label class="btn sek">📷 Foto<input type="file" accept="image/*" id="foto" hidden></label></div>`);
+    <div class="reihe" style="margin-top:14px"><a class="btn sek" href="#/neu/${p.id}" id="bearb">Bearbeiten</a><a class="btn sek" id="claude" target="_blank" rel="noopener" href="${claudeLink(p)}">💬 Mit Claude besprechen</a><label class="btn sek">📷 Foto<input type="file" accept="image/*" id="foto" hidden></label></div>`);
   document.getElementById('bearb').onclick = e => { e.preventDefault(); formular(p); };
   document.getElementById('foto').onchange = async e => { const f = e.target.files[0]; if (f) await fotoHinzu(p, f); };
+}
+// Link zu Claude mit vorbelegter Frage zur Pflanze (Der Text steht in der Adresse: Er geht schon beim Öffnen an claude.ai und bleibt im Browserverlauf).
+const kurz = (t, n) => { t = String(t); return t.length > n ? t.slice(0, n) + ' …' : t; };
+function claudeLink(p) {
+  const c = p.care || {}, z = [];
+  z.push(`Ich habe im Garten: ${p.name}${p.latin ? ` (${p.latin})` : ''}, ${p.count || 1} Stück, Standort ${p.standort || 'unbekannt'}${p.liste ? `, Bereich „${p.liste}“` : ''}${p.pflanzdatum ? `, gepflanzt/gekauft ${datDe(p.pflanzdatum)}` : ''}. Ort: ${cfg().ort}.`);
+  if (p.notiz) z.push(`Meine Notiz: ${kurz(p.notiz, 500)}`);
+  const pf = ['licht', 'wasser', 'schnitt', 'duengung'].filter(k => c[k]).map(k => `${k}: ${kurz(c[k], 200)}`);
+  if (pf.length) z.push(`Pflegehinweise in meiner App${c.ki ? ' (KI-erstellt, nicht geprüft)' : ''}: ${pf.join('; ')}.`);
+  z.push('Meine Frage dazu: ');
+  return 'https://claude.ai/new?q=' + encodeURIComponent(z.join('\n'));
 }
 function beispielHtml(p) {
   const b = p.beispielbild; if (!b?.data) return '';
