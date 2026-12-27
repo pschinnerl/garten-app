@@ -24,8 +24,9 @@ const STANDORT_ICON = { Beet: '🌱', Topf: '🪴', Zimmer: '🏠' };
 
 let uid = null;
 let plants = [];          // alle Pflanzen des Nutzers
-let unsub = null, unsubR = null, unsubG = null;
+let unsub = null, unsubR = null, unsubG = null, unsubE = null;
 let geloescht = [];       // Löschschutz: Merkliste gelöschter Pflanzen (users/{uid}/geloescht), gilt auf allen Geräten
+let eintraege = [];       // Merkbereich: eigene Einträge mit Datum (users/{uid}/eintraege)
 let rasen = null;        // Rasendaten (Düngeplan, Bodenanalyse)
 const cfg = () => JSON.parse(localStorage.getItem('garten-cfg') || '{"lat":52.2276,"lon":11.0108,"ort":"Helmstedt"}');
 
@@ -34,7 +35,8 @@ onAuthStateChanged(auth, user => {
   if (unsub) { unsub(); unsub = null; }
   if (unsubR) { unsubR(); unsubR = null; }
   if (unsubG) { unsubG(); unsubG = null; }
-  if (!user) { uid = null; plants = []; rasen = null; geloescht = []; return renderLogin(); }
+  if (unsubE) { unsubE(); unsubE = null; }
+  if (!user) { uid = null; plants = []; rasen = null; geloescht = []; eintraege = []; return renderLogin(); }
   uid = user.uid;
   unsub = onSnapshot(collection(db, 'users', uid, 'plants'), snap => {
     plants = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => a.name.localeCompare(b.name, 'de'));
@@ -43,6 +45,10 @@ onAuthStateChanged(auth, user => {
   unsubG = onSnapshot(collection(db, 'users', uid, 'geloescht'), snap => {
     geloescht = snap.docs.map(d => ({ id: d.id, ...d.data() }));
     if (location.hash.startsWith('#/einstellungen')) datenGeaendert();
+  });
+  unsubE = onSnapshot(collection(db, 'users', uid, 'eintraege'), snap => {
+    eintraege = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => String(a.datum).localeCompare(String(b.datum)));
+    datenGeaendert();
   });
   unsubR = onSnapshot(doc(db, 'users', uid, 'rasen', 'daten'), snap => {
     rasen = snap.exists() ? snap.data() : null;
@@ -88,20 +94,21 @@ window.addEventListener('hashchange', () => route());
 // Daten haben sich geändert: Seite neu zeichnen, aber Scrollposition behalten und nicht mitten in eine Eingabe hinein.
 const tippt = () => { const a = document.activeElement; return !!(a && a.closest?.('#m') && ['INPUT', 'TEXTAREA', 'SELECT'].includes(a.tagName) && a.type !== 'checkbox'); };
 let ausstehend = false;
-function datenGeaendert() { if (tippt()) { ausstehend = true; return; } route(true); }
+function datenGeaendert() { if (location.hash.startsWith('#/neu') && document.getElementById('f')) return;   // offenes Formular nicht überschreiben
+  if (tippt()) { ausstehend = true; return; } route(true); }
 document.addEventListener('focusout', () => { if (ausstehend) setTimeout(() => { if (!tippt()) { ausstehend = false; route(true); } }, 200); });
 function route(behalten = false) {
   if (!uid) return;
   ausstehend = false;
   const y = window.scrollY;
   const [, seite = '', arg] = location.hash.split('/');
-  const r = { '': start, garten: garten, rasen: rasenSeite, pflanze: () => pflanze(arg), kalender, suche: garten, einstellungen, neu: () => formular(null), foto: () => fotoSeite({ M, esc, norm, slug, db, getUid: () => uid, getPlants: () => plants, verkleinern }) }[seite] || start;
+  const r = { '': start, garten: garten, rasen: rasenSeite, pflanze: () => pflanze(arg), kalender, suche: garten, einstellungen, neu: () => formular(plants.find(q => q.id === arg) || null), merker: merkerSeite, foto: () => fotoSeite({ M, esc, norm, slug, db, getUid: () => uid, getPlants: () => plants, verkleinern }) }[seite] || start;
   $app.innerHTML = tabs(seite) + '<main id="m"></main>';
   r();
   window.scrollTo(0, behalten ? y : 0);
 }
 function tabs(s) {
-  const t = [['', '🏡', 'Start'], ['garten', '🪴', 'Garten'], ['kalender', '📅', 'Kalender'], ['rasen', '🌾', 'Rasen'], ['einstellungen', '⚙️', 'Mehr']];
+  const t = [['', '🏡', 'Start'], ['garten', '🪴', 'Garten'], ['kalender', '📅', 'Kalender'], ['merker', '📝', 'Merker'], ['rasen', '🌾', 'Rasen'], ['einstellungen', '⚙️', 'Mehr']];
   return `<nav class="tabs">${t.map(([k, i, n]) => `<a href="#/${k}" class="${s === k || (k === 'garten' && s === 'pflanze') ? 'on' : ''}"><b>${i}</b>${n}</a>`).join('')}</nav>`;
 }
 const M = html => { document.getElementById('m').innerHTML = html; };
@@ -151,10 +158,15 @@ function start() {
   } else frost = '<div class="karte klein">Wetterdaten werden geladen …</div>';
   M(`<h1>🏡 ${MONATE[jetzt.getMonth()]}</h1>${frost}
     ${rasenStartKarte(key, mon)}
+    ${startEintraege(key)}
     <h2>Aufgaben diesen Monat <span class="badge">${offen.length}</span></h2>
     <div class="karte">${offen.length ? aufgabenGruppiert(offen.slice(0, 40), key) : '<div class="leer">Alles erledigt 🎉</div>'}${offen.length > 40 ? `<p class="klein">… und ${offen.length - 40} weitere im <a href="#/kalender">Kalender</a></p>` : ''}</div>
     <h2>Dein Garten</h2><div class="karte">${plants.length} Pflanzenarten, ${plants.reduce((s, p) => s + (p.count || 1), 0)} Stück${plants.length ? '' : ' – noch leer. Unter „Mehr“ kannst du deine Pflanzen importieren.'}</div>`);
-  bindAufgaben();
+  bindAufgaben(); bindEintraege();
+}
+function startEintraege(key) {
+  const l = eintraege.filter(e => e.art === 'geplant' && (e.datum < heute() || String(e.datum).startsWith(key)));
+  return l.length ? `<h2>📝 Geplant (Merker) <span class="badge">${l.length}</span></h2><div class="karte">${l.map(e => eintragHtml(e)).join('')}</div>` : '';
 }
 
 // ---------- Garten (mit Suche und Filtern) ----------
@@ -205,15 +217,15 @@ function pflanze(id) {
     ${Object.keys(c).length ? `<div class="pflege">${feld('☀️ Licht', c.licht)}${feld('💧 Wasser', c.wasser)}${feld('✂️ Schnitt', c.schnitt)}${feld('🌿 Düngung', c.duengung)}${feld('❄️ Frosthärte', typeof c.frosthaerte === 'number' ? `bis ${c.frosthaerte} °C` : '')}${feld('🏠 Überwinterung', c.ueberwinterung)}</div>
     ${c.besonderheiten ? `<div class="karte">${esc(c.besonderheiten)}</div>` : ''}
     ${c.giftig ? `<div class="karte warn">☠️ ${esc(c.giftig)}</div>` : ''}
-    <p class="klein">${esc(c.quelle || 'Quelle nicht angegeben')}${c.quelleUrl ? ` · <a href="${esc(c.quelleUrl)}" target="_blank" rel="noopener">Quelle</a>` : ''}${c.ki ? ' · KI-erstellt, bitte prüfen' : ''}${c.frostPruefung ? `<br>Frosthärte: ${esc(c.frostPruefung)}` : ''}</p>${(c.quellen || []).length ? `<p class="klein"><b>Deutsche Quellen:</b><br>${c.quellen.map(q => `<a href="${esc(q.url)}" target="_blank" rel="noopener">${esc(q.titel)}</a> (belegt: ${esc(q.belegt)})`).join('<br>')}</p>` : ''}` : '<div class="karte leer">Noch keine Pflegehinweise. Sie werden über „Mehr → Pflegehinweise importieren“ ergänzt.</div>'}
+    <p class="klein">${esc(c.quelle || 'Quelle nicht angegeben')}${c.quelleUrl ? ` · <a href="${esc(c.quelleUrl)}" target="_blank" rel="noopener">Quelle</a>` : ''}${c.ki && !eigenFelder(c).length ? ' · KI-erstellt, bitte prüfen' : ''}${eigenFelder(c).length ? `<br>✎ Von dir geändert: ${eigenFelder(c).map(k => PFLEGE_FELDER[k] || k).join(', ')}${c.ki ? ' (übrige Angaben KI-erstellt, bitte prüfen)' : ''}` : ''}${c.frostPruefung ? `<br>Frosthärte: ${esc(c.frostPruefung)}` : ''}</p>${(c.quellen || []).length ? `<p class="klein"><b>Deutsche Quellen:</b><br>${c.quellen.map(q => `<a href="${esc(q.url)}" target="_blank" rel="noopener">${esc(q.titel)}</a> (belegt: ${esc(q.belegt)})`).join('<br>')}</p>` : ''}` : '<div class="karte leer">Noch keine Pflegehinweise. Du kannst sie über „Bearbeiten“ selbst eintragen oder über „Mehr“ importieren.</div>'}
     ${infoHtml(c)}
     ${p.horstmann?.url ? `<p><a class="btn sek" href="${esc(p.horstmann.url)}" target="_blank" rel="noopener">Bei Horstmann ansehen ↗</a>${p.horstmann.aehnlich ? ' <span class="klein">ähnliche Sorte/Art, nicht exakt dieselbe</span>' : ''}</p>` : ''}
     ${vermehrungHtml(c)}
-    <h2>Aufgaben</h2><div class="karte">${(p.tasks || []).length ? p.tasks.map(a => `<div class="aufgabe ${(a.erledigt || {})[key] ? 'fertig' : ''}"><span><b>${esc(a.titel)}</b><br><span class="klein">${(a.monate || []).map(m => MONATE[m - 1].slice(0, 3)).join(', ') || 'jederzeit'}</span></span></div>`).join('') : '<div class="leer">Keine Aufgaben hinterlegt.</div>'}</div>
+    <h2>Aufgaben</h2><div class="karte">${(p.tasks || []).length ? p.tasks.map(a => `<div class="aufgabe ${(a.erledigt || {})[key] ? 'fertig' : ''}"><span><b>${esc(a.titel)}</b>${a.eigen ? ' <span class="badge gelb">eigen</span>' : ''}<br><span class="klein">${(a.monate || []).map(m => MONATE[m - 1].slice(0, 3)).join(', ') || 'jederzeit'}</span></span></div>`).join('') : '<div class="leer">Keine Aufgaben hinterlegt.</div>'}</div>
+    ${eintraegeZurPflanze(p)}
     ${p.pflanzdatum ? `<h2>Gekauft / gepflanzt</h2><div class="karte"><b>${datDe(p.pflanzdatum)}</b></div>` : ''}
     ${p.notiz ? `<h2>Notizen</h2><div class="karte" style="white-space:pre-wrap">${esc(p.notiz)}</div>` : ''}
-    <div class="reihe" style="margin-top:14px"><a class="btn sek" href="#/neu/${p.id}" id="bearb">Bearbeiten</a><a class="btn sek" id="claude" target="_blank" rel="noopener" href="${claudeLink(p)}">💬 Mit Claude besprechen</a><label class="btn sek">📷 Foto<input type="file" accept="image/*" id="foto" hidden></label></div>`);
-  document.getElementById('bearb').onclick = e => { e.preventDefault(); formular(p); };
+    <div class="reihe" style="margin-top:14px"><a class="btn sek" href="#/neu/${p.id}">Bearbeiten</a><a class="btn sek" id="claude" target="_blank" rel="noopener" href="${claudeLink(p)}">💬 Mit Claude besprechen</a><label class="btn sek">📷 Foto<input type="file" accept="image/*" id="foto" hidden></label></div>`);
   document.getElementById('foto').onchange = async e => { const f = e.target.files[0]; if (f) await fotoHinzu(p, f); };
 }
 // Link zu Claude mit vorbelegter Frage zur Pflanze (Der Text steht in der Adresse: Er geht schon beim Öffnen an claude.ai und bleibt im Browserverlauf).
@@ -261,23 +273,68 @@ async function fotoHinzu(p, file) {
 
 // ---------- Formular ----------
 const datDe = d => { const t = String(d || '').split('-'); return t.length === 2 ? `${t[1]}/${t[0]}` : t.reverse().join('.'); };
+const PFLEGE_FELDER = { licht: 'Licht', wasser: 'Wasser', schnitt: 'Schnitt', duengung: 'Düngung', frosthaerte: 'Frosthärte', ueberwinterung: 'Überwinterung', besonderheiten: 'Besonderheiten' };
+// Von Hand geänderte Pflegefelder: Ein späterer Pflege-Import lässt sie unangetastet.
+const eigenFelder = c => (c && Array.isArray(c.eigeneFelder)) ? c.eigeneFelder : [];
+const aufgabeZeile = a => `<div class="karte aufgabe-edit" data-id="${esc(a.id)}" data-orig="${esc(JSON.stringify({ titel: a.titel, monate: a.monate || [] }))}">
+  <div class="reihe"><input type="text" class="at" placeholder="Aufgabe, z. B. Rückschnitt" value="${esc(a.titel)}" style="flex:1;min-width:160px"><button type="button" class="sek ad">Entfernen</button></div>
+  <div class="mon">${MONATE.map((m, i) => `<label><input type="checkbox" value="${i + 1}" ${(a.monate || []).includes(i + 1) ? 'checked' : ''}>${m.slice(0, 3)}</label>`).join('')}</div></div>`;
 function formular(p) {
   const x = p || { name: '', latin: '', count: 1, liste: '', standort: 'Beet', notiz: '' };
+  const c = x.care || {};
   const listen = [...new Set(plants.map(q => q.liste).filter(Boolean))];
   $app.innerHTML = tabs('garten') + '<main id="m"></main>';
-  M(`<p><a href="${p ? '#/pflanze/' + p.id : '#/garten'}">← Abbrechen</a></p><h1>${p ? 'Pflanze bearbeiten' : 'Neue Pflanze'}</h1>
+  M(`<p><a href="${p ? '#/pflanze/' + p.id : '#/garten'}" id="abbr">← Abbrechen</a></p><h1>${p ? 'Pflanze bearbeiten' : 'Neue Pflanze'}</h1>
   <form id="f" class="grid">
     <label>Name<input type="text" id="n" value="${esc(x.name)}" required></label>
     <label>Lateinischer Name<input type="text" id="l" value="${esc(x.latin)}"></label>
-    <div class="reihe"><label>Anzahl<input type="number" id="c" min="1" value="${x.count || 1}"></label>
+    <div class="reihe"><label>Anzahl<input type="number" id="c_anz" min="1" value="${x.count || 1}"></label>
     <label>Standort<select id="s">${['Beet', 'Topf', 'Zimmer'].map(o => `<option ${o === x.standort ? 'selected' : ''}>${o}</option>`).join('')}</select></label></div>
     <label>Liste<input type="text" id="li" list="ll" value="${esc(x.liste)}"><datalist id="ll">${listen.map(l => `<option value="${esc(l)}">`).join('')}</datalist></label>
     <label>Gekauft / gepflanzt (Monat und Jahr)<input type="month" id="pd" value="${esc((x.pflanzdatum || '').slice(0, 7))}"></label>
     <label>Notiz<textarea id="no">${esc(x.notiz)}</textarea></label>
-    <div class="reihe"><button>Speichern</button>${p ? '<button type="button" class="rot" id="del">Löschen</button>' : ''}</div></form>`);
+    <details class="karte" ${eigenFelder(c).length || !Object.keys(c).length ? 'open' : ''}><summary><b>Pflegehinweise</b></summary>
+      <p class="klein">Was du hier änderst, bleibt erhalten. Ein späterer Pflege-Import überschreibt es nicht.${eigenFelder(c).length ? ' Von dir geändert: ' + eigenFelder(c).map(k => PFLEGE_FELDER[k] || k).join(', ') + '.' : ''}</p>
+      <div class="grid">
+      <label>☀️ Licht<textarea id="cf-licht" rows="2">${esc(c.licht)}</textarea></label>
+      <label>💧 Wasser<textarea id="cf-wasser" rows="2">${esc(c.wasser)}</textarea></label>
+      <label>✂️ Schnitt<textarea id="cf-schnitt" rows="2">${esc(c.schnitt)}</textarea></label>
+      <label>🌿 Düngung<textarea id="cf-duengung" rows="2">${esc(c.duengung)}</textarea></label>
+      <label>❄️ Frosthärte bis (°C, z. B. -15)<input type="number" step="1" id="cf-frosthaerte" value="${typeof c.frosthaerte === 'number' ? c.frosthaerte : ''}"></label>
+      <label>🏠 Überwinterung<textarea id="cf-ueberwinterung" rows="2">${esc(c.ueberwinterung)}</textarea></label>
+      <label>Besonderheiten<textarea id="cf-besonderheiten" rows="2">${esc(c.besonderheiten)}</textarea></label></div></details>
+    <details class="karte" ${(x.tasks || []).some(a => a.eigen) || !(x.tasks || []).length ? 'open' : ''}><summary><b>Aufgaben im Jahr</b></summary>
+      <p class="klein">Monate ankreuzen, in denen die Aufgabe im Kalender erscheinen soll.</p>
+      <div id="aufg">${(x.tasks || []).map(aufgabeZeile).join('')}</div><button type="button" class="sek" id="aadd">＋ Aufgabe</button></details>
+    <div class="reihe"><button>Speichern</button><a class="btn sek" href="${p ? '#/pflanze/' + p.id : '#/garten'}">Abbrechen</a>${p ? '<button type="button" class="rot" id="del">Löschen</button>' : ''}</div></form>`);
+  const bindZeilen = () => document.querySelectorAll('#aufg .ad').forEach(b => b.onclick = () => b.closest('.aufgabe-edit').remove());
+  bindZeilen();
+  document.getElementById('aadd').onclick = () => { document.getElementById('aufg').insertAdjacentHTML('beforeend', aufgabeZeile({ id: 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), titel: '', monate: [] })); bindZeilen(); };
   document.getElementById('f').onsubmit = async e => {
     e.preventDefault();
-    const data = { name: n.value.trim(), latin: l.value.trim(), count: +c.value || 1, standort: s.value, liste: li.value.trim(), notiz: no.value.trim(), pflanzdatum: pd.value || '' };
+    const data = { name: n.value.trim(), latin: l.value.trim(), count: +c_anz.value || 1, standort: s.value, liste: li.value.trim(), notiz: no.value.trim(), pflanzdatum: pd.value || '' };
+    // Pflegehinweise: nur tatsächlich geänderte Felder schreiben und als „eigen“ merken
+    const care = {}, eigen = new Set(eigenFelder(c));
+    for (const k of Object.keys(PFLEGE_FELDER)) {
+      const roh = document.getElementById('cf-' + k).value.trim();
+      const neu = k === 'frosthaerte' ? (roh === '' ? null : +roh) : roh;
+      const alt = k === 'frosthaerte' ? (typeof c[k] === 'number' ? c[k] : null) : (c[k] || '');
+      if (neu !== alt) { care[k] = neu; eigen.add(k); }
+    }
+    if (Object.keys(care).length) { care.eigeneFelder = [...eigen]; if (!c.quelle) care.quelle = 'Eigene Angaben'; data.care = care; }
+    // Aufgaben: geänderte und neue als „eigen“ markieren, entfernte Importaufgaben merken (Import legt sie nicht wieder an)
+    const orig = new Map((x.tasks || []).map(a => [a.id, a]));
+    const zeilen = [...document.querySelectorAll('#aufg .aufgabe-edit')].map(z => ({ id: z.dataset.id, titel: z.querySelector('.at').value.trim(), monate: [...z.querySelectorAll('input[type=checkbox]:checked')].map(i => +i.value), orig: z.dataset.orig })).filter(z => z.titel);
+    const tasks = zeilen.map(z => {
+      const o = orig.get(z.id), geaendert = !o || o.titel !== z.titel || JSON.stringify(o.monate || []) !== JSON.stringify(z.monate);
+      return { id: z.id, titel: z.titel, monate: z.monate, erledigt: o?.erledigt || {}, ...((o?.eigen || geaendert) ? { eigen: true } : {}) };
+    });
+    const gleich = JSON.stringify(tasks) === JSON.stringify((x.tasks || []).map(a => ({ id: a.id, titel: a.titel, monate: a.monate || [], erledigt: a.erledigt || {}, ...(a.eigen ? { eigen: true } : {}) })));
+    if (!gleich) {
+      data.tasks = tasks;
+      const weg = [...orig.values()].filter(a => !a.eigen && !tasks.some(t => t.id === a.id)).map(a => a.id);
+      if (weg.length) data.aufgabenEntfernt = [...new Set([...(x.aufgabenEntfernt || []), ...weg])];
+    }
     const id = p ? p.id : slug(data.latin || data.name) + '-' + Date.now().toString(36);
     const b = writeBatch(db); b.set(doc(db, 'users', uid, 'plants', id), data, { merge: true });
     if (!p) await entsperre(b, { id, name: data.name });   // bewusst neu angelegt: Löschschutz für diesen Namen aufheben
@@ -287,20 +344,88 @@ function formular(p) {
   if (p) document.getElementById('del').onclick = async () => { if (confirm(`„${p.name}“ wirklich löschen?`)) { const b = writeBatch(db); b.delete(doc(db, 'users', uid, 'plants', p.id)); merke(b, p); await b.commit(); location.hash = '#/garten'; } };
 }
 
+// ---------- Merker (eigene Einträge mit Datum) ----------
+// Ein Eintrag: { datum 'JJJJ-MM-TT', titel, text, art: 'erledigt' | 'geplant', bezug: null | { typ: 'pflanze' | 'rasen', id, name } }
+const eintragRef = id => doc(db, 'users', uid, 'eintraege', id);
+const datKurz = d => { const t = String(d || '').split('-'); return t.length === 3 ? `${+t[2]}. ${MONATE[+t[1] - 1]} ${t[0]}` : ''; };
+const heute = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+function bezugHtml(e) {
+  if (!e.bezug) return '';
+  if (e.bezug.typ === 'rasen') return ' · <a href="#/rasen">🌾 Rasen</a>';
+  return ` · <a href="#/pflanze/${esc(e.bezug.id)}">${esc(e.bezug.name)}</a>`;
+}
+function eintragHtml(e, mitBezug = true) {
+  const geplant = e.art === 'geplant', ueberfaellig = geplant && e.datum < heute();
+  return `<div class="aufgabe eintrag ${geplant ? '' : 'fertig'}" data-e="${esc(e.id)}">
+    ${geplant ? `<input type="checkbox" data-eh="${esc(e.id)}" title="als erledigt markieren">` : '<span title="erledigt">✅</span>'}
+    <span><b>${esc(e.titel)}</b><br><span class="klein">${datKurz(e.datum)}${geplant ? (ueberfaellig ? ' · <b>überfällig</b>' : ' · geplant') : ''}${mitBezug ? bezugHtml(e) : ''}</span>${e.text ? `<br><span class="klein" style="white-space:pre-wrap">${esc(e.text)}</span>` : ''}</span>
+    <button class="sek" data-ee="${esc(e.id)}" title="bearbeiten">✎</button></div>`;
+}
+function bindEintraege(root = document) {
+  root.querySelectorAll('input[data-eh]').forEach(i => i.onchange = async () => { if (i.checked) await updateDoc(eintragRef(i.dataset.eh), { art: 'erledigt', erledigtAm: heute() }); });
+  root.querySelectorAll('button[data-ee]').forEach(b => b.onclick = () => { merkerBearbeiten = b.dataset.ee; location.hash = '#/merker'; if (location.hash === '#/merker') route(); });
+}
+function eintraegeZurPflanze(p) {
+  const l = eintraege.filter(e => e.bezug?.typ === 'pflanze' && e.bezug.id === p.id);
+  return `<h2>Merker</h2><div class="karte">${l.length ? l.map(e => eintragHtml(e, false)).join('') : '<div class="leer">Noch keine Einträge zu dieser Pflanze.</div>'}<p><a class="btn sek" href="#/merker" data-neu-bezug="${esc(p.id)}">＋ Eintrag</a></p></div>`;
+}
+let merkerBearbeiten = null;   // ID des Eintrags, der gerade im Formular bearbeitet wird
+let merkerVorbelegung = null;  // z. B. { bezug: ... } beim Anlegen von der Pflanzenseite
+function merkerSeite() {
+  const e = eintraege.find(x => x.id === merkerBearbeiten) || null;
+  const v = e || merkerVorbelegung || {};
+  const bz = v.bezug ? v.bezug.typ + ':' + v.bezug.id : '';
+  const offen = eintraege.filter(x => x.art === 'geplant').sort((a, b) => a.datum.localeCompare(b.datum));
+  const fertig = eintraege.filter(x => x.art !== 'geplant').sort((a, b) => b.datum.localeCompare(a.datum));
+  M(`<h1>📝 Merker</h1>
+  <p class="klein">Eigene Einträge mit Datum, zum Beispiel „Rasen nachgesät“. Sie erscheinen im Kalender im jeweiligen Monat. Geplante Einträge kannst du später abhaken.</p>
+  <form id="ef" class="karte grid"><h3>${e ? 'Eintrag bearbeiten' : 'Neuer Eintrag'}</h3>
+    <label>Was?<input type="text" id="et" required placeholder="z. B. Rasen nachgesät" value="${esc(v.titel)}"></label>
+    <div class="reihe"><label>Datum<input type="date" id="ed" required value="${esc(v.datum || heute())}"></label>
+    <label>Art<select id="ea"><option value="erledigt" ${v.art !== 'geplant' ? 'selected' : ''}>Erledigt</option><option value="geplant" ${v.art === 'geplant' ? 'selected' : ''}>Geplant</option></select></label></div>
+    <label>Gehört zu (freiwillig)<select id="eb"><option value="">Keine Zuordnung</option><option value="rasen:rasen" ${bz === 'rasen:rasen' ? 'selected' : ''}>🌾 Rasen</option>${plants.map(q => `<option value="pflanze:${esc(q.id)}" ${bz === 'pflanze:' + q.id ? 'selected' : ''}>${esc(q.name)}</option>`).join('')}</select></label>
+    <label>Notiz<textarea id="ex">${esc(v.text)}</textarea></label>
+    <div class="reihe"><button>${e ? 'Speichern' : 'Eintrag speichern'}</button>${e ? '<button type="button" class="sek" id="eabbr">Abbrechen</button><button type="button" class="rot" id="edel">Löschen</button>' : ''}</div></form>
+  <h2>Geplant <span class="badge">${offen.length}</span></h2><div class="karte">${offen.length ? offen.map(x => eintragHtml(x)).join('') : '<div class="leer">Nichts geplant.</div>'}</div>
+  <h2>Erledigt <span class="badge">${fertig.length}</span></h2><div class="karte">${fertig.length ? fertig.map(x => eintragHtml(x)).join('') : '<div class="leer">Noch keine Einträge.</div>'}</div>`);
+  merkerVorbelegung = null;
+  bindEintraege();
+  document.getElementById('ef').onsubmit = async ev => {
+    ev.preventDefault();
+    const [typ, bid] = document.getElementById('eb').value.split(':');
+    const bezug = typ === 'rasen' ? { typ, id: 'rasen', name: 'Rasen' } : typ ? { typ, id: bid, name: plants.find(q => q.id === bid)?.name || '' } : null;
+    const art = document.getElementById('ea').value;
+    const data = { titel: document.getElementById('et').value.trim(), datum: document.getElementById('ed').value, art, text: document.getElementById('ex').value.trim(), bezug };
+    if (art === 'erledigt' && e?.art === 'geplant') data.erledigtAm = heute();
+    const id = e ? e.id : 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+    merkerBearbeiten = null;
+    await setDoc(eintragRef(id), data, { merge: true });
+  };
+  if (e) {
+    document.getElementById('eabbr').onclick = () => { merkerBearbeiten = null; route(); };
+    document.getElementById('edel').onclick = async () => { if (confirm(`„${e.titel}“ wirklich löschen?`)) { merkerBearbeiten = null; await deleteDoc(eintragRef(e.id)); } };
+  }
+}
+document.addEventListener('click', ev => { const a = ev.target.closest?.('a[data-neu-bezug]'); if (!a) return; const q = plants.find(x => x.id === a.dataset.neuBezug); merkerBearbeiten = null; merkerVorbelegung = { bezug: { typ: 'pflanze', id: q.id, name: q.name } }; });
+
 // ---------- Kalender ----------
-let kalMonat = new Date().getMonth() + 1;
+let kalMonat = new Date().getMonth() + 1, kalJahr = new Date().getFullYear();
 function kalender() {
-  const jahr = new Date().getFullYear();
+  const jahr = kalJahr;
   const key = `${jahr}-${String(kalMonat).padStart(2, '0')}`;
   const a = aufgabenFuerMonat(key, kalMonat);
-  M(`<h1>📅 Kalender</h1><div class="chips">${MONATE.map((m, i) => `<button data-m="${i + 1}" class="${kalMonat === i + 1 ? 'on' : ''}">${m.slice(0, 3)}</button>`).join('')}</div>
+  M(`<h1>📅 Kalender</h1><div class="reihe"><button class="sek" id="jm">‹</button><b>${jahr}</b><button class="sek" id="jp">›</button></div><div class="chips">${MONATE.map((m, i) => `<button data-m="${i + 1}" class="${kalMonat === i + 1 ? 'on' : ''}">${m.slice(0, 3)}</button>`).join('')}</div>
    <h2>${MONATE[kalMonat - 1]} ${jahr} <span class="badge">${a.filter(x => !x.fertig).length} offen</span></h2>
    ${a.length ? `<div class="karte">${aufgabenGruppiert(a.sort((u, v) => u.fertig - v.fertig || u.p.name.localeCompare(v.p.name, 'de')), key)}</div>` : '<div class="karte leer">Keine Aufgaben in diesem Monat.</div>'}`);
+  const em = eintraege.filter(e => String(e.datum).startsWith(key));
+  document.getElementById('m').insertAdjacentHTML('beforeend', `<h2>Eigene Einträge <span class="badge">${em.length}</span></h2><div class="karte">${em.length ? em.map(e => eintragHtml(e)).join('') : '<div class="leer">Keine eigenen Einträge in diesem Monat.</div>'}<p><a class="btn sek" href="#/merker">＋ Eintrag im Merker</a></p></div>`);
   const vm = plants.filter(p => (p.care?.vermehrung?.monate || []).includes(kalMonat));
   document.getElementById('m').insertAdjacentHTML('beforeend', `<h2>Vermehren im ${MONATE[kalMonat - 1]} <span class="badge">${vm.length}</span></h2>
     <div class="karte">${vm.length ? vm.map(p => `<div class="aufgabe"><span><b>${esc(p.care.vermehrung.methode)}</b><br><a class="klein" href="#/pflanze/${p.id}">${esc(p.name)}</a></span></div>`).join('') : '<div class="leer">Nichts zu vermehren in diesem Monat.</div>'}</div>`);
   document.querySelectorAll('.chips button').forEach(b => b.onclick = () => { kalMonat = +b.dataset.m; kalender(); });
-  bindAufgaben();
+  document.getElementById('jm').onclick = () => { kalJahr--; kalender(); };
+  document.getElementById('jp').onclick = () => { kalJahr++; kalender(); };
+  bindAufgaben(); bindEintraege();
 }
 
 // ---------- Rasen ----------
@@ -373,7 +498,7 @@ function einstellungen() {
   <div class="karte"><h3>Standort für Frostwarnung</h3><div class="reihe"><input type="text" id="ort" value="${esc(c.ort)}" style="max-width:200px"><input type="number" step="0.0001" id="lat" value="${c.lat}" style="max-width:120px"><input type="number" step="0.0001" id="lon" value="${c.lon}" style="max-width:120px"><button id="sv">Speichern</button></div></div>
   ${fotoEinstellungenHtml(esc)}
   <div class="karte"><h3>Daten importieren</h3><p class="klein">Eine Datei mit Pflanzen, Pflegehinweisen, Vermehrung, Rasendaten und Beispielbildern. Eigene Eingaben, Fotos und Haken bleiben erhalten; mehrfaches Importieren ist unbedenklich.</p><input type="file" accept=".json" id="imp"></div>
-  <div class="karte"><h3>Datensicherung</h3><p class="klein">Sichert alle Pflanzen mit Notizen, Aufgaben-Haken, eigenen Fotos und Beispielbildern sowie die Rasendaten in einer Datei.</p><button class="sek" id="exp">Alle Daten als Datei speichern</button>
+  <div class="karte"><h3>Datensicherung</h3><p class="klein">Sichert alle Pflanzen mit Notizen, Pflegehinweisen, Merker-Einträgen, Aufgaben-Haken, eigenen Fotos und Beispielbildern sowie die Rasendaten in einer Datei.</p><button class="sek" id="exp">Alle Daten als Datei speichern</button>
   <p class="klein" style="margin-top:14px">Wiederherstellen aus einer Sicherungsdatei. Gleiche Pflanzen und die Rasendaten werden dabei ersetzt, du wirst vorher gefragt.</p><input type="file" accept=".json" id="rst"></div>
   <div class="karte"><h3>Gelöschte Pflanzen</h3><p class="klein">Was du löschst, legt ein Import nicht wieder an. Das gilt auf allen Geräten. Eine Pflanze von Hand neu anzulegen oder aus einer Sicherung wiederherzustellen geht immer.</p>${geloescht.length ? geloescht.map(t => `<div class="reihe"><span>${esc(t.name)}</span><button class="sek" data-erlaube="${esc(t.id)}">Wieder zulassen</button></div>`).join('') : '<p class="klein">Keine.</p>'}</div>
   <div class="karte"><button class="sek" id="out">Abmelden</button></div><p class="klein" id="msg">${esc(letzteMeldung)}</p>`);
@@ -382,9 +507,9 @@ function einstellungen() {
   document.querySelectorAll('[data-erlaube]').forEach(bt => bt.onclick = async () => { await deleteDoc(doc(db, 'users', uid, 'geloescht', bt.dataset.erlaube)); setMsg('Wieder zugelassen: spätere Importe dürfen die Pflanze neu anlegen.'); });
   document.getElementById('out').onclick = () => signOut(auth);
   document.getElementById('exp').onclick = () => {
-    const sicherung = { art: 'garten-sicherung', version: 3, datum: new Date().toISOString(), pflanzen: plants, rasen, geloescht };
+    const sicherung = { art: 'garten-sicherung', version: 4, datum: new Date().toISOString(), pflanzen: plants, rasen, geloescht, eintraege };
     const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([JSON.stringify(sicherung)], { type: 'application/json' })), download: `garten-sicherung-${new Date().toISOString().slice(0, 10)}.json` }); a.click();
-    setMsg(`Gesichert: ${plants.length} Pflanzen${rasen ? ' und Rasendaten' : ''}.`);
+    setMsg(`Gesichert: ${plants.length} Pflanzen, ${eintraege.length} Merker-Einträge${rasen ? ' und Rasendaten' : ''}.`);
   };
   document.getElementById('rst').onchange = wiederherstellen;
   document.getElementById('imp').onchange = importDatei;
@@ -399,7 +524,7 @@ async function wiederherstellen(e) {
     if (!Array.isArray(pf) || !pf.every(x => x && x.id && x.name)) throw new Error('Das ist keine Sicherungsdatei der Garten-App.');
     const vorhanden = new Set(plants.map(q => q.id));
     const ersetzt = pf.filter(x => vorhanden.has(x.id)).length;
-    const frage = `Sicherung vom ${roh.datum ? new Date(roh.datum).toLocaleString('de-DE') : 'unbekanntem Datum'}: ${pf.length} Pflanzen${roh.rasen ? ' und Rasendaten' : ''}.\n\n${ersetzt} vorhandene Pflanzen${roh.rasen && rasen ? ' und die jetzigen Rasendaten' : ''} werden durch den Stand der Sicherung ersetzt. Pflanzen, die nur in der App stehen, bleiben erhalten.\n\nWiederherstellen?`;
+    const frage = `Sicherung vom ${roh.datum ? new Date(roh.datum).toLocaleString('de-DE') : 'unbekanntem Datum'}: ${pf.length} Pflanzen${Array.isArray(roh.eintraege) ? ', ' + roh.eintraege.length + ' Merker-Einträge' : ''}${roh.rasen ? ' und Rasendaten' : ''}.\n\n${ersetzt} vorhandene Pflanzen${roh.rasen && rasen ? ' und die jetzigen Rasendaten' : ''} werden durch den Stand der Sicherung ersetzt. Pflanzen, die nur in der App stehen, bleiben erhalten.\n\nWiederherstellen?`;
     if (!confirm(frage)) { msg.textContent = 'Abgebrochen, nichts geändert.'; e.target.value = ''; return; }
     let batch = writeBatch(db), cnt = 0; const sperre = writeBatch(db);
     for (const x of pf) {
@@ -414,7 +539,9 @@ async function wiederherstellen(e) {
     for (const t of roh.geloescht || []) if (t.id && !idsNeu.has(t.id) && !(t.namen || []).some(n => namenNeu.has(n))) sperre.set(doc(db, 'users', uid, 'geloescht', t.id), { name: t.name, latin: t.latin || '', namen: t.namen || [], datum: t.datum || '' });
     await sperre.commit();
     if (roh.rasen) await setDoc(rasenRef(), roh.rasen);
-    msg.textContent = `Wiederhergestellt: ${pf.length} Pflanzen${roh.rasen ? ' und Rasendaten' : ''}.`;
+    const ez = Array.isArray(roh.eintraege) ? roh.eintraege.filter(x => x && x.id) : [];
+    for (let i = 0; i < ez.length; i += 400) { const eb = writeBatch(db); for (const { id, ...dd } of ez.slice(i, i + 400)) eb.set(eintragRef(id), dd); await eb.commit(); }
+    msg.textContent = `Wiederhergestellt: ${pf.length} Pflanzen${ez.length ? ', ' + ez.length + ' Merker-Einträge' : ''}${roh.rasen ? ' und Rasendaten' : ''}.`;
   } catch (err) { msg.textContent = 'Wiederherstellung fehlgeschlagen: ' + err.message; }
   e.target.value = '';
 }
@@ -471,9 +598,14 @@ async function importDatei(e) {
     await batch.commit(); batch = writeBatch(db); cnt = 0;
     for (const x of d.pflege || []) {
       for (const t of pl.filter(q => norm(q.latin) === norm(x.latin) || (x.name && passt(q, x.name)))) {
+        // Von Hand geänderte Angaben bleiben: eigene Pflegefelder, eigene/geänderte Aufgaben, bewusst entfernte Aufgaben
         const alt = new Map((t.tasks || []).map(a => [a.id, a]));
-        const tasks = (x.tasks || []).map((a, i) => ({ id: a.id || 't' + i, titel: a.titel, monate: a.monate || [], erledigt: alt.get(a.id || 't' + i)?.erledigt || {} }));
-        await send(doc(db, 'users', uid, 'plants', t.id), { care: x.care || {}, tasks }, 400); z.pflege++;
+        const eigenF = eigenFelder(t.care), weg = new Set(t.aufgabenEntfernt || []);
+        const care = Object.fromEntries(Object.entries(x.care || {}).filter(([k]) => !eigenF.includes(k) && k !== 'eigeneFelder'));
+        const imp = (x.tasks || []).map((a, i) => ({ id: a.id || 't' + i, titel: a.titel, monate: a.monate || [], erledigt: alt.get(a.id || 't' + i)?.erledigt || {} }))
+          .filter(a => !weg.has(a.id) && !alt.get(a.id)?.eigen);
+        const tasks = [...imp, ...(t.tasks || []).filter(a => a.eigen)];
+        await send(doc(db, 'users', uid, 'plants', t.id), { care, tasks }, 400); z.pflege++;
       }
     }
     for (const [name, w] of Object.entries(d.wiki || {})) {
@@ -502,3 +634,13 @@ async function importDatei(e) {
 // ---------- Start ----------
 ladeWetter();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+
+// ---------- Fotos vergrößern (Antippen öffnet die Großansicht, erneutes Antippen schließt sie) ----------
+document.addEventListener('click', ev => {
+  const img = ev.target.closest?.('.fotos img'); if (!img) return;
+  const ov = document.createElement('div'); ov.className = 'lightbox';
+  ov.innerHTML = `<img src="${img.src}" alt="${esc(img.alt)}"><span class="lb-x">✕</span>`;
+  const zu = () => { ov.remove(); document.removeEventListener('keydown', esc_); };
+  const esc_ = k => { if (k.key === 'Escape') zu(); };
+  ov.onclick = zu; document.addEventListener('keydown', esc_); document.body.appendChild(ov);
+});

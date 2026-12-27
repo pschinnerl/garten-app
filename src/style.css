@@ -46,3 +46,10 @@ button.rot{background:var(--frost)}
 details.filter{margin:8px 0}details.filter summary,details.karte summary{cursor:pointer;color:var(--gruen-d,#2f6b34);font-weight:600;padding:6px 0}
 details.detail>summary{list-style:none;cursor:pointer}details.detail>summary::-webkit-details-marker{display:none}details.detail>summary h2::after{content:' ▾';color:var(--grau)}details.detail[open]>summary h2::after{content:' ▴'}
 details.karte>.karte{margin-top:8px}
+.mon{display:flex;flex-wrap:wrap;gap:4px;margin-top:8px}.mon label{display:flex;align-items:center;gap:3px;font-size:.78rem;padding:3px 7px;border:1px solid var(--rand);border-radius:8px}
+.eintrag button{margin-left:auto;padding:2px 9px}
+.btn.sek{text-decoration:none}
+.fotos img{cursor:zoom-in}
+.lightbox{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.88);display:flex;align-items:center;justify-content:center;cursor:zoom-out}
+.lightbox img{max-width:96vw;max-height:94vh;width:auto;height:auto;object-fit:contain;border-radius:6px}
+.lb-x{position:absolute;top:14px;right:18px;color:#fff;font-size:1.6rem}
