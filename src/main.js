@@ -70,7 +70,7 @@ function renderLogin(fehler = '') {
 }
 
 // ---------- Wetter / Frost ----------
-let wetter = null;
+let wetter = null, wetterFehler = false;
 async function ladeWetter() {
   const c = cfg();
   try {
@@ -78,7 +78,8 @@ async function ladeWetter() {
     const j = await (await fetch(u)).json();
     wetter = j.daily.time.map((t, i) => ({ tag: t, min: j.daily.temperature_2m_min[i] }));
     localStorage.setItem('garten-wetter', JSON.stringify(wetter));
-  } catch { wetter = JSON.parse(localStorage.getItem('garten-wetter') || 'null'); }
+    wetterFehler = false;
+  } catch { wetter = JSON.parse(localStorage.getItem('garten-wetter') || 'null'); wetterFehler = !wetter; }
   if (location.hash === '' || location.hash === '#/') route();
 }
 
@@ -109,7 +110,7 @@ function route(behalten = false) {
 }
 function tabs(s) {
   const t = [['', '🏡', 'Start'], ['garten', '🪴', 'Garten'], ['kalender', '📅', 'Kalender'], ['merker', '📝', 'Merker'], ['rasen', '🌾', 'Rasen'], ['einstellungen', '⚙️', 'Mehr']];
-  return `<nav class="tabs">${t.map(([k, i, n]) => `<a href="#/${k}" class="${s === k || (k === 'garten' && s === 'pflanze') ? 'on' : ''}"><b>${i}</b>${n}</a>`).join('')}</nav>`;
+  return `<nav class="tabs" aria-label="Hauptmenü">${t.map(([k, i, n]) => { const on = s === k || (k === 'garten' && s === 'pflanze'); return `<a href="#/${k}" class="${on ? 'on' : ''}" ${on ? 'aria-current="page"' : ''}><b aria-hidden="true">${i}</b>${n}</a>`; }).join('')}</nav>`;
 }
 const M = html => { document.getElementById('m').innerHTML = html; };
 
@@ -155,7 +156,7 @@ function start() {
         <p class="klein">${kalt.map(w => `${new Date(w.tag).toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'numeric' })}: ${Math.round(w.min)} °C`).join(' · ')}</p>
         ${betr.length ? `<p><b>${betr.length} Pflanzen brauchen Schutz:</b> ${betr.slice(0, 12).map(p => `<a href="#/pflanze/${p.id}">${esc(p.name)}</a>`).join(', ')}${betr.length > 12 ? ' …' : ''}</p>` : '<p class="klein">Für Frosthärte-Angaben fehlen teils Daten, bitte Pflegehinweise importieren.</p>'}</div>`;
     } else frost = `<div class="karte">☀️ Kein Frost in den nächsten Tagen (tiefste Temperatur ${Math.round(minAll)} °C in ${esc(cfg().ort)}).</div>`;
-  } else frost = '<div class="karte klein">Wetterdaten werden geladen …</div>';
+  } else frost = wetterFehler ? '<div class="karte klein">❄️ Keine Wetterdaten abrufbar (kein Netz?). Die Frostwarnung erscheint wieder, sobald du online bist.</div>' : '<div class="karte klein">Wetterdaten werden geladen …</div>';
   M(`<h1>🏡 ${MONATE[jetzt.getMonth()]}</h1>${frost}
     ${rasenStartKarte(key, mon)}
     ${startEintraege(key)}
@@ -204,6 +205,9 @@ function zeile(p) {
 }
 
 // ---------- Pflanze ----------
+// Einklappbare Abschnitte der Pflanzenseite: kurze Seite, der gewählte Zustand bleibt beim Neuzeichnen erhalten.
+const pAuf = {};
+const abschnitt = (k, titel, html, std = false) => `<details class="detail" data-pauf="${k}" ${(pAuf[k] ?? std) ? 'open' : ''}><summary><h2>${titel}</h2></summary>${html}</details>`;
 function pflanze(id) {
   const p = plants.find(x => x.id === id);
   if (!p) return M('<div class="leer">Pflanze nicht gefunden. <a href="#/garten">Zurück</a></div>');
@@ -221,12 +225,13 @@ function pflanze(id) {
     ${infoHtml(c)}
     ${p.horstmann?.url ? `<p><a class="btn sek" href="${esc(p.horstmann.url)}" target="_blank" rel="noopener">Bei Horstmann ansehen ↗</a>${p.horstmann.aehnlich ? ' <span class="klein">ähnliche Sorte/Art, nicht exakt dieselbe</span>' : ''}</p>` : ''}
     ${vermehrungHtml(c)}
-    <h2>Aufgaben</h2><div class="karte">${(p.tasks || []).length ? p.tasks.map(a => `<div class="aufgabe ${(a.erledigt || {})[key] ? 'fertig' : ''}"><span><b>${esc(a.titel)}</b>${a.eigen ? ' <span class="badge gelb">eigen</span>' : ''}<br><span class="klein">${(a.monate || []).map(m => MONATE[m - 1].slice(0, 3)).join(', ') || 'jederzeit'}</span></span></div>`).join('') : '<div class="leer">Keine Aufgaben hinterlegt.</div>'}</div>
+    ${abschnitt('aufg', `Aufgaben <span class="badge">${(p.tasks || []).length}</span>`, `<div class="karte">${(p.tasks || []).length ? p.tasks.map(a => `<div class="aufgabe ${(a.erledigt || {})[key] ? 'fertig' : ''}"><span><b>${esc(a.titel)}</b>${a.eigen ? ' <span class="badge gelb">eigen</span>' : ''}<br><span class="klein">${(a.monate || []).map(m => MONATE[m - 1].slice(0, 3)).join(', ') || 'jederzeit'}</span></span></div>`).join('') : '<div class="leer">Keine Aufgaben hinterlegt.</div>'}</div>`, true)}
     ${eintraegeZurPflanze(p)}
     ${p.pflanzdatum ? `<h2>Gekauft / gepflanzt</h2><div class="karte"><b>${datDe(p.pflanzdatum)}</b></div>` : ''}
     ${p.notiz ? `<h2>Notizen</h2><div class="karte" style="white-space:pre-wrap">${esc(p.notiz)}</div>` : ''}
     <div class="reihe" style="margin-top:14px"><a class="btn sek" href="#/neu/${p.id}">Bearbeiten</a><a class="btn sek" id="claude" target="_blank" rel="noopener" href="${claudeLink(p)}">💬 Mit Claude besprechen</a><label class="btn sek">📷 Foto<input type="file" accept="image/*" id="foto" hidden></label></div>`);
   document.getElementById('foto').onchange = async e => { const f = e.target.files[0]; if (f) await fotoHinzu(p, f); };
+  document.querySelectorAll('[data-pauf]').forEach(d => d.addEventListener('toggle', () => { pAuf[d.dataset.pauf] = d.open; }));
 }
 // Link zu Claude mit vorbelegter Frage zur Pflanze (Der Text steht in der Adresse: Er geht schon beim Öffnen an claude.ai und bleibt im Browserverlauf).
 const kurz = (t, n) => { t = String(t); return t.length > n ? t.slice(0, n) + ' …' : t; };
@@ -245,17 +250,17 @@ function beispielHtml(p) {
 }
 function infoHtml(c) {
   const i = c.info; if (!i) return '';
-  return `<h2>Steckbrief</h2><div class="karte">${i.beschreibung ? `<p>${esc(i.beschreibung)}</p>` : ''}
-    ${Object.entries(i.steckbrief || {}).map(([k, v]) => `<div class="klein"><b>${esc(k)}:</b> ${esc(v)}</div>`).join('')}</div>
-    ${i.pflegeDetails ? `<h2>Pflege im Detail</h2><div class="karte">${Object.entries(i.pflegeDetails).map(([k, v]) => `<p><b>${esc(k)}</b><br>${esc(v)}</p>`).join('')}</div>` : ''}
+  return abschnitt('steck', 'Steckbrief', `<div class="karte">${i.beschreibung ? `<p>${esc(i.beschreibung)}</p>` : ''}
+    ${Object.entries(i.steckbrief || {}).map(([k, v]) => `<div class="klein"><b>${esc(k)}:</b> ${esc(v)}</div>`).join('')}</div>`)
+    + (i.pflegeDetails ? abschnitt('detail', 'Pflege im Detail', `<div class="karte">${Object.entries(i.pflegeDetails).map(([k, v]) => `<p><b>${esc(k)}</b><br>${esc(v)}</p>`).join('')}</div>`) : '') + `
     <div class="karte ${/(?<!un)giftig für/.test(i.giftigkeit?.text || '') || /giftig\b/.test((i.giftigkeit?.text || '').replace(/ungiftig/g, '')) ? 'warn' : ''}"><b>☠️ Giftigkeit (Mensch und Haustiere):</b> ${esc(i.giftigkeit?.text || 'nicht geprüft')}${i.giftigkeit?.quelle ? ` <span class="klein">· Quelle: ${i.giftigkeit.url ? `<a href="${esc(i.giftigkeit.url)}" target="_blank" rel="noopener">${esc(i.giftigkeit.quelle)}</a>` : esc(i.giftigkeit.quelle)}${i.giftigkeit.url2 ? ` · <a href="${esc(i.giftigkeit.url2)}" target="_blank" rel="noopener">Wikipedia</a>` : ''}</span>` : ''}</div>
     ${i.infoUrl ? `<p><a class="btn sek" href="${esc(i.infoUrl)}" target="_blank" rel="noopener">Ausführliche Infos: ${esc(i.infoTitel || 'Wikipedia')} ↗</a></p>` : ''}
     <p class="klein">${esc(i.quelle || '')}</p>`;
 }
 function vermehrungHtml(c) {
   const v = c.vermehrung; if (!v) return '';
-  return `<h2>Vermehrung</h2><div class="karte"><p><b>${esc(v.methode)}</b> · ${(v.monate || []).map(m => MONATE[m - 1].slice(0, 3)).join(', ')}</p><p>${esc(v.anleitung)}</p>
-    <p class="klein">${esc(v.quelle || '')}</p></div>`;
+  return abschnitt('verm', 'Vermehrung', `<div class="karte"><p><b>${esc(v.methode)}</b> · ${(v.monate || []).map(m => MONATE[m - 1].slice(0, 3)).join(', ')}</p><p>${esc(v.anleitung)}</p>
+    <p class="klein">${esc(v.quelle || '')}</p></div>`);
 }
 async function verkleinern(file, max = 900) {
   const bmp = await createImageBitmap(file);
@@ -357,9 +362,9 @@ function bezugHtml(e) {
 function eintragHtml(e, mitBezug = true) {
   const geplant = e.art === 'geplant', ueberfaellig = geplant && e.datum < heute();
   return `<div class="aufgabe eintrag ${geplant ? '' : 'fertig'}" data-e="${esc(e.id)}">
-    ${geplant ? `<input type="checkbox" data-eh="${esc(e.id)}" title="als erledigt markieren">` : '<span title="erledigt">✅</span>'}
+    ${geplant ? `<input type="checkbox" data-eh="${esc(e.id)}" title="als erledigt markieren" aria-label="als erledigt markieren">` : '<span title="erledigt">✅</span>'}
     <span><b>${esc(e.titel)}</b><br><span class="klein">${datKurz(e.datum)}${geplant ? (ueberfaellig ? ' · <b>überfällig</b>' : ' · geplant') : ''}${mitBezug ? bezugHtml(e) : ''}</span>${e.text ? `<br><span class="klein" style="white-space:pre-wrap">${esc(e.text)}</span>` : ''}</span>
-    <button class="sek" data-ee="${esc(e.id)}" title="bearbeiten">✎</button></div>`;
+    <button class="sek" data-ee="${esc(e.id)}" title="bearbeiten" aria-label="Eintrag bearbeiten">✎</button></div>`;
 }
 function bindEintraege(root = document) {
   root.querySelectorAll('input[data-eh]').forEach(i => i.onchange = async () => { if (i.checked) await updateDoc(eintragRef(i.dataset.eh), { art: 'erledigt', erledigtAm: heute() }); });
@@ -367,7 +372,7 @@ function bindEintraege(root = document) {
 }
 function eintraegeZurPflanze(p) {
   const l = eintraege.filter(e => e.bezug?.typ === 'pflanze' && e.bezug.id === p.id);
-  return `<h2>Merker</h2><div class="karte">${l.length ? l.map(e => eintragHtml(e, false)).join('') : '<div class="leer">Noch keine Einträge zu dieser Pflanze.</div>'}<p><a class="btn sek" href="#/merker" data-neu-bezug="${esc(p.id)}">＋ Eintrag</a></p></div>`;
+  return abschnitt('merk', `Merker <span class="badge">${l.length}</span>`, `<div class="karte">${l.length ? l.map(e => eintragHtml(e, false)).join('') : '<div class="leer">Noch keine Einträge zu dieser Pflanze.</div>'}<p><a class="btn sek" href="#/merker" data-neu-bezug="${esc(p.id)}">＋ Eintrag</a></p></div>`, l.length > 0);
 }
 let merkerBearbeiten = null;   // ID des Eintrags, der gerade im Formular bearbeitet wird
 let merkerVorbelegung = null;  // z. B. { bezug: ... } beim Anlegen von der Pflanzenseite
@@ -458,7 +463,7 @@ function rasenSeite() {
   const planBlock = jetztPlan.map(planKarte).join('') + (jetztPlan.length ? '' : '<div class="karte leer">In diesem und im nächsten Monat ist nichts zu düngen.</div>')
     + (restPlan.length ? `<details class="karte" data-auf="plan" ${rasenAuf.plan ? 'open' : ''}><summary>Übrige Monate (${restPlan.length}, ${restOffen} offen)</summary>${restPlan.map(planKarte).join('')}</details>` : '');
   M(`<h1>🌾 Rasen</h1>
-   <div class="karte"><h3>Rasenflächen</h3>${fls.map((x, i) => `<div class="reihe"><input type="text" data-fn="${i}" value="${esc(x.name)}"><input type="number" min="1" data-fm="${i}" value="${x.m2}" style="max-width:90px"><span class="klein">m²</span><button class="sek" data-fd="${i}" ${fls.length < 2 ? 'disabled' : ''}>✕</button></div>`).join('')}
+   <div class="karte"><h3>Rasenflächen</h3>${fls.map((x, i) => `<div class="reihe fl"><input type="text" data-fn="${i}" value="${esc(x.name)}"><input type="number" min="1" data-fm="${i}" value="${x.m2}" style="max-width:90px"><span class="klein">m²</span><button class="sek" data-fd="${i}" ${fls.length < 2 ? 'disabled' : ''}>✕</button></div>`).join('')}
    <div class="reihe" style="margin-top:8px"><button class="sek" id="fadd">＋ Fläche</button><button id="fsv">Flächen speichern</button><span class="klein">Summe ${fls.reduce((t, x) => t + (+x.m2 || 0), 0)} m²</span></div>
    ${rasen.flaecheHinweis ? `<p class="klein">${esc(rasen.flaecheHinweis)}</p>` : ''}</div>
    <h2>Düngeplan ${rasen.planGueltigBis ? `<span class="klein">(gültig bis ${esc(rasen.planGueltigBis)}, Mengen je Fläche umgerechnet)</span>` : ''}</h2>
@@ -466,7 +471,7 @@ function rasenSeite() {
    ${(rasen.planHinweise || []).length ? `<div class="karte"><ul class="klein">${rasen.planHinweise.map(h => `<li>${esc(h)}</li>`).join('')}</ul></div>` : ''}
    ${(rasen.widersprueche || []).length ? `<div class="karte warn"><h3>⚠️ Bitte prüfen</h3><ul>${rasen.widersprueche.map(h => `<li>${esc(h)}</li>`).join('')}</ul></div>` : ''}
    <details class="detail" data-auf="boden" ${rasenAuf.boden ? 'open' : ''}><summary><h2>Bodenanalyse</h2></summary>
-   <div class="karte"><p class="klein">gemessen auf: <select id="bfl"><option value="">Fläche unbekannt</option>${fls.map(x => `<option value="${esc(x.id)}" ${b.flaecheId === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>${b.flaecheId ? '' : ' (' + esc(b.flaecheHinweis || 'nicht dokumentiert') + ')'}<br>${esc(b.labor || '')}${b.datum ? ' · Analysedatum ' + new Date(b.datum).toLocaleDateString('de-DE') : ''}${b.auftrag ? ' · Auftrag ' + esc(b.auftrag) : ''}<br>${esc(b.bodenart || '')}</p>
+   <div class="karte"><details class="filter"><summary>So liest du die Analyse</summary><div class="klein"><p><b>Klasse</b> zeigt, wie gut der Boden versorgt ist: A sehr niedrig, B niedrig, C anzustreben (das Ziel), D hoch, E sehr hoch. Bei A und B ist Düngen sinnvoll, bei D und E nicht.</p><p><b>mg/100 g</b> heißt Milligramm je 100 Gramm Boden. Der <b>pH-Wert</b> misst, wie sauer der Boden ist, <b>P</b> steht für Phosphor, <b>K</b> für Kalium, <b>Mg</b> für Magnesium. Das Optimum steht jeweils unter dem Wert.</p><p>Deine eigenen Eingaben hier ersetzen die Laborwerte nicht in der Datei, sie gelten nur in der App.</p></div></details><p class="klein">gemessen auf: <select id="bfl"><option value="">Fläche unbekannt</option>${fls.map(x => `<option value="${esc(x.id)}" ${b.flaecheId === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>${b.flaecheId ? '' : ' (' + esc(b.flaecheHinweis || 'nicht dokumentiert') + ')'}<br>${esc(b.labor || '')}${b.datum ? ' · Analysedatum ' + new Date(b.datum).toLocaleDateString('de-DE') : ''}${b.auftrag ? ' · Auftrag ' + esc(b.auftrag) : ''}<br>${esc(b.bodenart || '')}</p>
    <div class="grid">${werte.map((w, i) => `<div class="reihe"><label style="flex:2">${esc(w.name)}<input type="text" data-w="${i}" value="${esc(w.wert)}" placeholder="Wert"></label><label style="flex:1">Einheit<input type="text" data-e="${i}" value="${esc(w.einheit)}"></label></div>${w.bewertung ? `<div class="klein" style="margin-top:-6px">${w.klasse ? 'Klasse ' + esc(w.klasse) + ': ' : ''}${esc(w.bewertung)}</div>` : ''}`).join('')}</div>
    <label>Analysedatum<input type="date" id="bd" value="${esc(b.datum || '')}"></label>
    ${b.empfehlung ? `<p>${esc(b.empfehlung)}</p>` : ''}${b.naechste ? `<p class="klein">${esc(b.naechste)}</p>` : ''}
@@ -495,13 +500,14 @@ const msgObj = { set textContent(t) { setMsg(t); } };
 function einstellungen() {
   const c = cfg();
   M(`<h1>⚙️ Mehr</h1>
+  <p class="klein meldung" id="msg" role="status">${esc(letzteMeldung)}</p>
+  <div class="karte"><h3>Datensicherung</h3><p class="klein">Sichert alle Pflanzen mit Notizen, Pflegehinweisen, Merker-Einträgen, Aufgaben-Haken, eigenen Fotos und Beispielbildern sowie die Rasendaten in einer Datei.</p><button class="sek" id="exp">Alle Daten als Datei speichern</button>
+  <p class="klein" style="margin-top:14px">Wiederherstellen aus einer Sicherungsdatei. Gleiche Pflanzen und die Rasendaten werden dabei ersetzt, du wirst vorher gefragt.</p><input type="file" accept=".json" id="rst"></div>
   <div class="karte"><h3>Standort für Frostwarnung</h3><div class="reihe"><input type="text" id="ort" value="${esc(c.ort)}" style="max-width:200px"><input type="number" step="0.0001" id="lat" value="${c.lat}" style="max-width:120px"><input type="number" step="0.0001" id="lon" value="${c.lon}" style="max-width:120px"><button id="sv">Speichern</button></div></div>
   ${fotoEinstellungenHtml(esc)}
   <div class="karte"><h3>Daten importieren</h3><p class="klein">Eine Datei mit Pflanzen, Pflegehinweisen, Vermehrung, Rasendaten und Beispielbildern. Eigene Eingaben, Fotos und Haken bleiben erhalten; mehrfaches Importieren ist unbedenklich.</p><input type="file" accept=".json" id="imp"></div>
-  <div class="karte"><h3>Datensicherung</h3><p class="klein">Sichert alle Pflanzen mit Notizen, Pflegehinweisen, Merker-Einträgen, Aufgaben-Haken, eigenen Fotos und Beispielbildern sowie die Rasendaten in einer Datei.</p><button class="sek" id="exp">Alle Daten als Datei speichern</button>
-  <p class="klein" style="margin-top:14px">Wiederherstellen aus einer Sicherungsdatei. Gleiche Pflanzen und die Rasendaten werden dabei ersetzt, du wirst vorher gefragt.</p><input type="file" accept=".json" id="rst"></div>
   <div class="karte"><h3>Gelöschte Pflanzen</h3><p class="klein">Was du löschst, legt ein Import nicht wieder an. Das gilt auf allen Geräten. Eine Pflanze von Hand neu anzulegen oder aus einer Sicherung wiederherzustellen geht immer.</p>${geloescht.length ? geloescht.map(t => `<div class="reihe"><span>${esc(t.name)}</span><button class="sek" data-erlaube="${esc(t.id)}">Wieder zulassen</button></div>`).join('') : '<p class="klein">Keine.</p>'}</div>
-  <div class="karte"><button class="sek" id="out">Abmelden</button></div><p class="klein" id="msg">${esc(letzteMeldung)}</p>`);
+  <div class="karte"><button class="sek" id="out">Abmelden</button></div>`);
   document.getElementById('sv').onclick = () => { localStorage.setItem('garten-cfg', JSON.stringify({ ort: ort.value, lat: +lat.value, lon: +lon.value })); ladeWetter(); setMsg('Gespeichert.'); };
   fotoEinstellungenBinden(setMsg);
   document.querySelectorAll('[data-erlaube]').forEach(bt => bt.onclick = async () => { await deleteDoc(doc(db, 'users', uid, 'geloescht', bt.dataset.erlaube)); setMsg('Wieder zugelassen: spätere Importe dürfen die Pflanze neu anlegen.'); });
