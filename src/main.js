@@ -1,6 +1,7 @@
 import './style.css';
 import { auth, db } from './firebase.js';
 import { signInWithEmailAndPassword, onAuthStateChanged, signOut } from 'firebase/auth';
+import { hilfeSeite, verfahrenSeite, hilfeKarteHtml, versionText } from './hilfe.js';
 import { fotoSeite, fotoEinstellungenHtml, fotoEinstellungenBinden } from './foto.js';
 import { collection, doc, onSnapshot, setDoc, updateDoc, deleteDoc, writeBatch, getDocs } from 'firebase/firestore';
 
@@ -61,7 +62,7 @@ function renderLogin(fehler = '') {
     <p><input type="email" id="em" placeholder="E-Mail" autocomplete="username" required></p>
     <p><input type="password" id="pw" placeholder="Passwort" autocomplete="current-password" required></p>
     ${fehler ? `<p class="warn karte">${esc(fehler)}</p>` : ''}
-    <button>Anmelden</button></form>`;
+    <button>Anmelden</button><p class="klein">${versionText()}</p></form>`;
   document.getElementById('lf').onsubmit = async e => {
     e.preventDefault();
     try { await signInWithEmailAndPassword(auth, em.value.trim(), pw.value); }
@@ -103,7 +104,7 @@ function route(behalten = false) {
   ausstehend = false;
   const y = window.scrollY;
   const [, seite = '', arg] = location.hash.split('/');
-  const r = { '': start, garten: garten, rasen: rasenSeite, pflanze: () => pflanze(arg), kalender, suche: garten, einstellungen, neu: () => formular(plants.find(q => q.id === arg) || null), merker: merkerSeite, foto: () => fotoSeite({ M, esc, norm, slug, db, getUid: () => uid, getPlants: () => plants, verkleinern }) }[seite] || start;
+  const r = { '': start, garten: garten, rasen: rasenSeite, pflanze: () => pflanze(arg), kalender, suche: garten, einstellungen, hilfe: () => hilfeSeite(M), verfahren: () => verfahrenSeite(M), neu: () => formular(plants.find(q => q.id === arg) || null), merker: merkerSeite, foto: () => fotoSeite({ M, esc, norm, slug, db, getUid: () => uid, getPlants: () => plants, verkleinern }) }[seite] || start;
   $app.innerHTML = tabs(seite) + '<main id="m"></main>';
   r();
   window.scrollTo(0, behalten ? y : 0);
@@ -507,6 +508,7 @@ function einstellungen() {
   ${fotoEinstellungenHtml(esc)}
   <div class="karte"><h3>Daten importieren</h3><p class="klein">Eine Datei mit Pflanzen, Pflegehinweisen, Vermehrung, Rasendaten und Beispielbildern. Eigene Eingaben, Fotos und Haken bleiben erhalten; mehrfaches Importieren ist unbedenklich.</p><input type="file" accept=".json" id="imp"></div>
   <div class="karte"><h3>Gelöschte Pflanzen</h3><p class="klein">Was du löschst, legt ein Import nicht wieder an. Das gilt auf allen Geräten. Eine Pflanze von Hand neu anzulegen oder aus einer Sicherung wiederherzustellen geht immer.</p>${geloescht.length ? geloescht.map(t => `<div class="reihe"><span>${esc(t.name)}</span><button class="sek" data-erlaube="${esc(t.id)}">Wieder zulassen</button></div>`).join('') : '<p class="klein">Keine.</p>'}</div>
+  ${hilfeKarteHtml()}
   <div class="karte"><button class="sek" id="out">Abmelden</button></div>`);
   document.getElementById('sv').onclick = () => { localStorage.setItem('garten-cfg', JSON.stringify({ ort: ort.value, lat: +lat.value, lon: +lon.value })); ladeWetter(); setMsg('Gespeichert.'); };
   fotoEinstellungenBinden(setMsg);
